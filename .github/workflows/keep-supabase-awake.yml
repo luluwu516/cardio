@@ -6,8 +6,9 @@ name: Keep Supabase awake
 #
 # It talks to Supabase DIRECTLY (not through the Vercel app), so it still works
 # when no deploy is running — a Vercel-independent backup for the daily Vercel
-# Cron in vercel.json. The anon key is public by design (it ships in the browser
-# bundle), but it's kept in repo secrets so it isn't committed here.
+# Cron in vercel.json. The anon key is safe to expose by design (RLS limits what it
+# can do) and the app only uses it on the server; it's kept in repo secrets so it
+# isn't committed here.
 #
 # Setup — add two repo secrets (Settings → Secrets and variables → Actions),
 # the same values as NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_ANON_KEY:

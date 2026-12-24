@@ -39,7 +39,11 @@ export async function updateSession(request: NextRequest) {
   // Required: refreshes the auth token if needed. Calling anything else
   // first risks shipping stale cookies to the browser.
   const { data: { user } } = await supabase.auth.getUser();
-  if (user) fwdHeaders.set(USER_NAME_HEADER, pickDisplayName(user));
+  // Encoded because header values are Latin-1 only: a name like "吳露" would
+  // otherwise throw here and fail every request. TopBar decodes it.
+  if (user) {
+    fwdHeaders.set(USER_NAME_HEADER, encodeURIComponent(pickDisplayName(user)));
+  }
 
   const path = request.nextUrl.pathname;
   const isPublic =

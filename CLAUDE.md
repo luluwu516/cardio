@@ -1,1 +1,115 @@
 @AGENTS.md
+
+# cardIO
+
+Personal, invite-only PWA for tracking a Yu-Gi-Oh! (YGO) and Magic (MTG) collection, building decks against owned cards, and shopping from wishlists in a store. Mobile-first, and it holds a real collection of 3,000+ cards, so treat data-loss bugs as the most serious kind.
+
+Stack: Next.js 16 App Router, React 19, TypeScript strict, Tailwind 4, Supabase (Postgres + Auth + RLS), Vitest. Hosted on Vercel. `README.md` has the product background and design write-ups.
+
+## Commands
+
+```bash
+npm run dev                        # http://localhost:3000, needs .env.local
+npx tsc --noEmit                   # type-check (no npm script)
+npm run lint
+npm test                           # vitest run
+npx vitest run lib/csv.test.ts     # one file
+npm run build
+```
+
+CI (Node 22) runs type-check, lint, test, then build on PRs and pushes to `main`. Run the first three before calling a change done, plus the build if you touched routing, config or the server/client boundary.
+
+Env vars are listed in `.env.local.example`. There is no local or mock database: dev writes go to whichever Supabase project `.env.local` names, so assume they are real.
+
+## Layout
+
+```
+proxy.ts                  Next 16's middleware; calls lib/supabase/middleware.ts
+app/collection/           Home screen ("/" redirects here). actions.ts: quantity edits, backup/restore
+app/search/               Client search page. actions.ts: applyDelta (add/remove owned cards)
+app/cards/[game]/[externalId]/   Card detail + VariantPicker
+app/decks/                Decks and wishlists; [id]/ has DeckEditor and WishlistStoreView
+app/api/search/[game]/    Authenticated proxy to the card APIs
+app/api/collection/search/  Search within owned cards (deck builder)
+app/api/health/           Cron ping, guarded by CRON_SECRET
+lib/cards/                API clients and pure card logic (no React)
+lib/supabase/server.ts    Session-scoped client; there is no browser client
+components/               Shared UI
+public/sw.js              Hand-written offline service worker
+supabase/schema.sql       Entire database schema
+```
+
+## Architecture
+
+- **Reads:** Server Components query Supabase directly. **Writes:** Server Actions in each feature's `actions.ts`, which check the user, write, then `revalidatePath`. **Route Handlers** exist for searches the browser triggers, plus health.
+- **Auth:** `proxy.ts` refreshes the session on every matched request and redirects signed-out page requests to `/login`. It treats all of `/api/*` as public, so **every new route handler must check auth itself** and return a JSON 401. The matcher skips `/manifest.webmanifest` and `/sw.js`, which must load without a session.
+- The proxy passes the display name to `TopBar` in the `x-cardio-user-name` header (stripping any inbound copy), which avoids a second auth call per page.
+- **External APIs:** YGOPRODeck (YGO) and Scryfall (MTG), called only from the server. Clients live in `lib/cards/ygoprodeck.ts` and `lib/cards/scryfall.ts`. Give every upstream fetch `AbortSignal.timeout(8000)` and a `next.revalidate`.
+
+## Data model
+
+| Table | Holds | Key |
+| --- | --- | --- |
+| `cards` | Card data shared by all users, cached from the APIs | unique `(game, external_id)` |
+| `user_cards` | Owned quantity per variant | unique `(user_id, card_id, variant)` |
+| `decks` | Decks and wishlists (`is_wishlist`) | `id` |
+| `deck_cards` | Quantity, board, note | `(deck_id, card_id, board)` |
+
+- `Game` is `"YGO" | "MTG"`. `external_id` is the YGO passcode or the Scryfall id. An MTG row is one printing; a YGO row covers every printing of the card.
+- `variant` is a YGO rarity or an MTG finish (Nonfoil / Foil / Etched). One card can span several `user_cards` rows, so **sum across variants** to get an owned count.
+- Quantities must be > 0. Reaching zero deletes the row.
+
+### Invariants
+
+1. **`cards` is insert-only for clients.** RLS has no UPDATE policy. Insert with `upsert(..., { onConflict: "game,external_id", ignoreDuplicates: true })`, then re-select the id, because skipped duplicates are not returned.
+2. **No `service_role` key.** Everything runs under the user's RLS-scoped session. New tables need both explicit `grant`s and RLS policies; tables created by SQL get no automatic grants.
+3. **PostgREST silently truncates at 1000 rows.** Any query that can exceed that must page with `.order("id").range(...)`, as in `app/collection/page.tsx`.
+4. **`/collection` must not select `raw`.** It is the landing page and `raw` is several KB per row. Use the derived columns `set_name`, `race`, `level`, `colors`. Adding one means updating `schema.sql` (column + backfill), `lib/cards/rawFields.ts`, `lib/cards/upsert.ts` and `importCollectionBackup`.
+5. **`cards.raw` is frozen when first cached.** Prices and banlist status go stale, so the deck page refetches prices for missing cards and pulls the current banlist.
+6. **Backup/restore must round-trip without calling the card APIs.** Restore sends 100-row batches to stay under the Server Action body limit, and must stay idempotent.
+
+### Schema changes
+
+There is no Supabase CLI or migration runner. `schema.sql` is the source of truth: it must stay re-runnable and work for both fresh and existing databases. Make the change there, add a dated entry to its header changelog, and tell the user to run the SQL in the Supabase SQL Editor before deploying. See `supabase/migrations/README.md`.
+
+## Domain rules
+
+- **Aliases:** `lib/cards/aliases.ts` corrects outdated upstream names. Pass names through `applyAlias` wherever they are displayed or used in a TCGPlayer link, and use `aliasesMatching` in searches. Never write the alias to the database.
+- **Rarities:** YGOPRODeck returns junk rarities. Go through `lib/cards/variants.ts`; unknown but plausible values are kept on purpose.
+- **Boards:** `boardForCard` sends Fusion/Synchro/Xyz/Link to `extra`. A card sits on one board per deck. `side` and `commander` are allowed by the schema but have no UI.
+- **Deck checks** (YGO main 40–60, extra 0–15, copies per TCG banlist) only warn; they never block an edit.
+- **Wishlists** are flat: always `main`, no banlist or size rules, and cached prices only (live lookups would fan out and hit rate limits).
+- **Store mode** is shown to shop staff. Never display `deck_cards.note` there. Its check-offs live in `sessionStorage` and don't change the wishlist.
+- **YGOPRODeck quirks:** `num`/`offset` return 500s, so results are sliced locally. HTTP 400 means no match. Names with special characters are found through the archetype fallback.
+- **Scryfall quirks:** 404 means no match. `unique=art` keeps alternate-art printings separate. Sort options must match between `MTG_SORT_FIELDS` and `MTG_SORTS`.
+
+## UI conventions
+
+- **Quantity edits are staged:** −/+ changes a local delta and only Confirm writes. On failure, keep or restore the delta and show the error.
+- **Errors appear inline.** Actions called from client code throw and the caller catches; form actions redirect back with `?error=`. Check the `error` of every Supabase write, since the client returns errors rather than throwing.
+- **Search is submit-driven** on `/search` and in the deck editor (draft vs committed state). `/collection` filters live in the browser over all rows.
+- **View state is mirrored to the URL** so Back restores it. `/collection` uses `history.replaceState` deliberately; a debounced router call loses params when the user taps a card quickly.
+- **Offline is read-only.** Disable anything needing the network with `useOnlineStatus()`.
+- **Styling:** Tailwind utilities, `zinc` palette, emerald = owned/done, red = error/missing, amber = offline/wishlist. Dark mode follows the system, so pair colors with `dark:` variants. Pages use `mx-auto w-full max-w-3xl px-4 pb-24 pt-6` (`max-w-5xl` for search); `pb-24` clears the fixed tab bar. Fixed elements need `env(safe-area-inset-*)`.
+- Use `next/image` for card art. Optimization is off in `next.config.ts` to save Vercel quota; new image hosts still go in `remotePatterns`.
+- UI text is English.
+
+## Service worker
+
+Registered in production builds only; test it with `next build && next start` or a deployment. Pages and RSC payloads are network-first, `/_next/static` is cache-first, and `/api`, `/auth` and non-GET requests are never cached. Bump `CACHE` when changing the strategy, and keep the `cardio-offline` prefix: `ClearOfflineCache` uses it to wipe cached private pages on `/login`.
+
+## Code style
+
+- Import across folders with `@/`. Keep feature-specific components in their route folder.
+- `"use server"` files can only export async functions, so put pure logic in `lib/` with a `*.test.ts` beside it. Tests cover pure functions only; there are no component or E2E tests.
+- Comments explain why, often recording a past bug. Read them before simplifying code, and update them when behavior changes.
+- Commits follow `type(scope): summary`, e.g. `fix(collection): …`.
+
+## Known issues
+
+Confirmed in the code and not yet fixed. Remove entries as they are resolved.
+
+- `VariantPicker` doesn't disable its controls offline.
+- `fetchYgoBanlist` in `app/decks/[id]/page.tsx` has no timeout.
+- `/auth/callback` appends the `next` param to the origin without validating it, which allows an off-site redirect (e.g. `next=@evil.com`).
+- Next.js hides thrown Server Action messages in production, so inline errors from client-called actions show generic text there (the real message appears only in dev). Showing the real text means returning the error instead of throwing it.

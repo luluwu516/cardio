@@ -82,15 +82,13 @@ export async function GET(request: Request) {
       });
     }
   }
-  for (const row of (data ?? []) as unknown as JoinedRow[]) addRow(row);
 
   // Also match owned cards by their official name — the cached card.name is the
-  // upstream name, which the ilike above won't match for aliased cards.
-  const aliasExts = aliasesMatching(game, q)
-    .map((a) => a.externalId)
-    .filter((ext) => !ownedByExt.has(ext));
+  // upstream name, which the ilike above won't match for aliased cards. Added
+  // first, like /api/search does, so the final slice can't drop them.
+  const aliasExts = aliasesMatching(game, q).map((a) => a.externalId);
   if (aliasExts.length > 0) {
-    const { data: aliasRows } = await supabase
+    const { data: aliasRows, error: aliasError } = await supabase
       .from("user_cards")
       .select(
         "quantity, card:cards!inner(external_id, name, type, image_url, game)",
@@ -98,7 +96,15 @@ export async function GET(request: Request) {
       .eq("user_id", user.id)
       .eq("card.game", game)
       .in("card.external_id", aliasExts);
+    if (aliasError) {
+      return NextResponse.json({ error: aliasError.message }, { status: 500 });
+    }
     for (const row of (aliasRows ?? []) as unknown as JoinedRow[]) addRow(row);
+  }
+  for (const row of (data ?? []) as unknown as JoinedRow[]) {
+    // Aliased cards are already fully counted above.
+    if (row.card && aliasExts.includes(row.card.external_id)) continue;
+    addRow(row);
   }
 
   // Display the official name for every aliased hit.

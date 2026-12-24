@@ -17,7 +17,10 @@ export async function GET(request: Request) {
     );
   }
 
+  // Without a code, Supabase explains why in error_description, e.g. "Signups
+  // not allowed for this instance" for someone who wasn't invited.
+  const reason = searchParams.get("error_description") ?? "Missing OAuth code";
   return NextResponse.redirect(
-    `${origin}/login?error=${encodeURIComponent("Missing OAuth code")}`,
+    `${origin}/login?error=${encodeURIComponent(reason)}`,
   );
 }

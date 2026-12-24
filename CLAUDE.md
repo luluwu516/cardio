@@ -42,7 +42,7 @@ supabase/schema.sql       Entire database schema
 ## Architecture
 
 - **Reads:** Server Components query Supabase directly. **Writes:** Server Actions in each feature's `actions.ts`, which check the user, write, then `revalidatePath`. **Route Handlers** exist for searches the browser triggers, plus health.
-- **Auth:** `proxy.ts` refreshes the session on every matched request and redirects signed-out page requests to `/login`. It treats all of `/api/*` as public, so **every new route handler must check auth itself** and return a JSON 401. The matcher skips `/manifest.webmanifest` and `/sw.js`, which must load without a session, and image files at the root of `public/` only. Put new images there, not in subfolders.
+- **Auth:** `proxy.ts` refreshes the session on every matched request and redirects signed-out page requests to `/login`. If Supabase Auth itself fails (no status, 429 or 5xx), pages get a 503 instead and the session cookies are kept. It treats all of `/api/*` as public, so **every new route handler must check auth itself** and return a JSON 401. The matcher skips `/manifest.webmanifest` and `/sw.js`, which must load without a session, and image files at the root of `public/` only. Put new images there, not in subfolders.
 - The proxy passes the display name to `TopBar` in the `x-cardio-user-name` header (URL-encoded, since headers are Latin-1 only; any inbound copy is stripped), which avoids a second auth call per page.
 - **External APIs:** YGOPRODeck (YGO) and Scryfall (MTG), called only from the server. Clients live in `lib/cards/ygoprodeck.ts` and `lib/cards/scryfall.ts`. Give every upstream fetch `AbortSignal.timeout(8000)` and a `next.revalidate`.
 
@@ -96,7 +96,7 @@ There is no Supabase CLI or migration runner. `schema.sql` is the source of trut
 
 ## Service worker
 
-Registered in production builds only; test it with `next build && next start` or a deployment. Pages and RSC payloads are network-first, `/_next/static` is cache-first, and `/api`, `/auth` and non-GET requests are never cached. Bump `CACHE` when changing the strategy, and keep the `cardio-offline` prefix: `ClearOfflineCache` uses it to wipe cached private pages on `/login`.
+Registered in production builds only; test it with `next build && next start` or a deployment. Pages and RSC payloads are network-first and fall back to the cache offline or on a 503, `/_next/static` is cache-first, and `/api`, `/auth` and non-GET requests are never cached. Bump `CACHE` only when the format of the cached content changes, since a new name deletes the offline collection on users' devices. Keep the `cardio-offline` prefix: `ClearOfflineCache` uses it to wipe cached private pages on `/login`.
 
 ## Code style
 

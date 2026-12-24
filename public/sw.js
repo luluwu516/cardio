@@ -10,7 +10,9 @@
 //
 // Strategy:
 //   - static build assets (/_next/static/*, immutable + hashed) → cache-first
-//   - page documents + RSC payloads                             → network-first
+//   - page documents + RSC payloads                             → network-first,
+//     falling back to the cache when offline or when the server answers 503
+//     (the proxy does that while Supabase is down)
 //   - everything else same-origin                               → cache-first
 //   - /api/* and /auth/* (dynamic / security-sensitive)         → passthrough
 //   - non-GET (server actions, mutations) and cross-origin      → passthrough
@@ -18,7 +20,8 @@
 // The cache holds authenticated HTML, so it's wiped on logout — see
 // components/ClearOfflineCache.tsx, mounted on the login page.
 
-// Bump the suffix to force old caches out on the next activate.
+// Bump the suffix only when the format of the cached content changes: it deletes
+// the offline collection from every device on the next activate.
 const CACHE = "cardio-offline-v1";
 
 const OFFLINE_HTML = `<!doctype html>
@@ -107,6 +110,9 @@ async function networkFirst(req) {
   try {
     const res = await fetch(req);
     if (res && res.ok) cache.put(req, res.clone());
+    if (res.status === 503) {
+      return (await cache.match(req, { ignoreSearch: true })) ?? res;
+    }
     return res;
   } catch {
     // `ignoreSearch` so a cached page still matches when Next appends a

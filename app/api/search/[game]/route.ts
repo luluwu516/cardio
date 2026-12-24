@@ -115,23 +115,22 @@ interface OwnedJoin {
 }
 
 async function attachOwnedCounts(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  userId: string,
   game: Game,
   hits: SearchHit[],
 ): Promise<void> {
   if (hits.length === 0) return;
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return;
 
   const externalIds = hits.map((h) => h.external_id);
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("user_cards")
     .select("quantity, card:cards!inner(game, external_id)")
-    .eq("user_id", user.id)
+    .eq("user_id", userId)
     .eq("card.game", game)
     .in("card.external_id", externalIds);
+  // Fail the search rather than show owned cards as "not owned".
+  if (error) throw new Error(error.message);
 
   const owned = new Map<string, number>();
   for (const row of (data ?? []) as unknown as OwnedJoin[]) {
@@ -213,7 +212,7 @@ export async function GET(
     }
 
     const results = hits.slice(0, MAX_SEARCH_RESULTS);
-    await attachOwnedCounts(game, results);
+    await attachOwnedCounts(supabase, user.id, game, results);
     return NextResponse.json({ results });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unknown error";

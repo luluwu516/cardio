@@ -111,5 +111,4 @@ Confirmed in the code and not yet fixed. Remove entries as they are resolved.
 
 - `VariantPicker` doesn't disable its controls offline.
 - `fetchYgoBanlist` in `app/decks/[id]/page.tsx` has no timeout.
-- `/auth/callback` appends the `next` param to the origin without validating it, which allows an off-site redirect (e.g. `next=@evil.com`).
 - Next.js hides thrown Server Action messages in production, so inline errors from client-called actions show generic text there (the real message appears only in dev). Showing the real text means returning the error instead of throwing it.

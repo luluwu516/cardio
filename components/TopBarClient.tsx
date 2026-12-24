@@ -3,11 +3,13 @@
 import { usePathname } from "next/navigation";
 
 import { signOut } from "@/app/login/actions";
+import { useOnlineStatus } from "@/lib/useOnlineStatus";
 
 const HIDE_ON_PREFIXES = ["/login", "/auth"];
 
 export function TopBarClient({ name }: { name: string }) {
   const pathname = usePathname();
+  const online = useOnlineStatus();
   if (HIDE_ON_PREFIXES.some((p) => pathname.startsWith(p))) {
     return null;
   }
@@ -22,7 +24,11 @@ export function TopBarClient({ name }: { name: string }) {
           </span>
         </span>
         <form action={signOut} className="shrink-0">
-          <button className="rounded-md border border-zinc-300 px-2 py-1 text-xs font-medium hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800">
+          <button
+            disabled={!online}
+            title={online ? undefined : "Sign out is unavailable offline"}
+            className="rounded-md border border-zinc-300 px-2 py-1 text-xs font-medium hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-zinc-700 dark:hover:bg-zinc-800"
+          >
             Sign out
           </button>
         </form>

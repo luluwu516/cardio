@@ -172,9 +172,14 @@ export async function GET(
 
   // Either a real query (≥ 2 chars) or at least one advanced filter must be
   // present — otherwise an empty filter set would page through everything.
+  // Sort order alone narrows nothing, so it doesn't count (see hasAnyFilter).
   const filtersRaw =
     game === "YGO" ? readYgoFilters(url.searchParams) : readMtgFilters(url.searchParams);
-  const hasFilters = hasAnyValue(filtersRaw as Record<string, unknown>);
+  const hasFilters = hasAnyValue({
+    ...filtersRaw,
+    sort: undefined,
+    dir: undefined,
+  });
   if (q.length < 2 && !hasFilters) {
     return NextResponse.json({ results: [] });
   }

@@ -114,6 +114,8 @@ export function filtersForGame(
   };
 }
 
+/** Whether any filter narrows the search. Sort order alone doesn't count: it
+ *  would match every card in the game. */
 export function hasAnyFilter(filters: SearchFilters): boolean {
-  return FILTER_KEYS.some((k) => filters[k] !== undefined && filters[k] !== "");
+  return FILTER_KEYS.some((k) => k !== "sort" && k !== "dir" && !!filters[k]);
 }

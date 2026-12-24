@@ -85,6 +85,7 @@ export function VariantPicker({
     const delta = pending[variant] ?? 0;
     if (delta === 0) return;
     setCommitting((c) => ({ ...c, [variant]: true }));
+    setError(null);
     startTransition(async () => {
       try {
         await applyDelta(game, externalId, variant, delta);

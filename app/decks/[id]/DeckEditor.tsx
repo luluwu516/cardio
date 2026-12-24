@@ -149,10 +149,12 @@ export function DeckEditor({
   );
 
   async function handleNote(cardId: string, note: string) {
+    setError(null);
     try {
       await setWishlistNote(deckId, cardId, note);
     } catch (e) {
       setError((e as Error).message);
+      throw e; // so NoteField doesn't claim it saved
     }
   }
 
@@ -741,7 +743,12 @@ function NoteField({
   async function commit() {
     if (value.trim() === initial.trim()) return;
     setStatus("saving");
-    await onSave(value);
+    try {
+      await onSave(value);
+    } catch {
+      setStatus("idle"); // the editor shows the error; blur again to retry
+      return;
+    }
     setStatus("saved");
     setTimeout(() => setStatus("idle"), 1500);
   }

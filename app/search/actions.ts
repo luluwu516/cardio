@@ -32,12 +32,13 @@ export async function applyDelta(
   if (!user) redirect("/login");
 
   // Locate (or create) the master card row.
-  const { data: existingCard } = await supabase
+  const { data: existingCard, error: cardError } = await supabase
     .from("cards")
     .select("id")
     .eq("game", game)
     .eq("external_id", externalId)
     .maybeSingle();
+  if (cardError) throw new Error(cardError.message);
   let cardId = existingCard?.id ?? null;
 
   if (!cardId) {
@@ -60,32 +61,41 @@ export async function applyDelta(
     cardId = card.id;
   }
 
-  const { data: existing } = await supabase
+  const { data: existing, error: ownedError } = await supabase
     .from("user_cards")
     .select("id, quantity")
     .eq("user_id", user.id)
     .eq("card_id", cardId)
     .eq("variant", variant)
     .maybeSingle();
+  if (ownedError) throw new Error(ownedError.message);
 
   const newQty = (existing?.quantity ?? 0) + delta;
 
+  // Supabase returns write errors instead of throwing; rethrow so the picker
+  // keeps the pending change and shows the failure.
   if (newQty <= 0) {
     if (existing) {
-      await supabase.from("user_cards").delete().eq("id", existing.id);
+      const { error } = await supabase
+        .from("user_cards")
+        .delete()
+        .eq("id", existing.id);
+      if (error) throw new Error(error.message);
     }
   } else if (existing) {
-    await supabase
+    const { error } = await supabase
       .from("user_cards")
       .update({ quantity: newQty })
       .eq("id", existing.id);
+    if (error) throw new Error(error.message);
   } else {
-    await supabase.from("user_cards").insert({
+    const { error } = await supabase.from("user_cards").insert({
       user_id: user.id,
       card_id: cardId,
       variant,
       quantity: newQty,
     });
+    if (error) throw new Error(error.message);
   }
 
   revalidatePath("/collection");
@@ -103,19 +113,21 @@ export async function removeAllFromCollection(
   } = await supabase.auth.getUser();
   if (!user) redirect("/login");
 
-  const { data: card } = await supabase
+  const { data: card, error: cardError } = await supabase
     .from("cards")
     .select("id")
     .eq("game", game)
     .eq("external_id", externalId)
     .maybeSingle();
+  if (cardError) throw new Error(cardError.message);
   if (!card) return;
 
-  await supabase
+  const { error } = await supabase
     .from("user_cards")
     .delete()
     .eq("user_id", user.id)
     .eq("card_id", card.id);
+  if (error) throw new Error(error.message);
 
   revalidatePath("/collection");
   revalidatePath("/cards", "layout");

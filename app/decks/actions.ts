@@ -116,12 +116,13 @@ export async function changeDeckCardQuantity(
   if (deck.game !== game) throw new Error("Card game does not match deck game");
 
   // Locate (or create) the master card row.
-  const { data: existingCard } = await supabase
+  const { data: existingCard, error: cardError } = await supabase
     .from("cards")
     .select("id, type")
     .eq("game", game)
     .eq("external_id", externalId)
     .maybeSingle();
+  if (cardError) throw new Error(cardError.message);
   let cardId = existingCard?.id ?? null;
   let cardType: string | null = existingCard?.type ?? null;
 
@@ -150,12 +151,13 @@ export async function changeDeckCardQuantity(
   // don't ever orphan a row in main while creating a duplicate on extra (or
   // vice versa). For new entries, decide by card type — but wishlists are a
   // flat shopping list, so everything sits on 'main'.
-  const { data: existing } = await supabase
+  const { data: existing, error: existingError } = await supabase
     .from("deck_cards")
     .select("quantity, board")
     .eq("deck_id", deckId)
     .eq("card_id", cardId)
     .maybeSingle();
+  if (existingError) throw new Error(existingError.message);
 
   const board: "main" | "extra" =
     (existing?.board as "main" | "extra" | undefined) ??
@@ -163,29 +165,34 @@ export async function changeDeckCardQuantity(
 
   const newQty = (existing?.quantity ?? 0) + delta;
 
+  // Supabase returns write errors instead of throwing; rethrow so the editor
+  // restores the pending change and shows the failure.
   if (newQty <= 0) {
     if (existing) {
-      await supabase
+      const { error } = await supabase
         .from("deck_cards")
         .delete()
         .eq("deck_id", deckId)
         .eq("card_id", cardId)
         .eq("board", board);
+      if (error) throw new Error(error.message);
     }
   } else if (existing) {
-    await supabase
+    const { error } = await supabase
       .from("deck_cards")
       .update({ quantity: newQty })
       .eq("deck_id", deckId)
       .eq("card_id", cardId)
       .eq("board", board);
+    if (error) throw new Error(error.message);
   } else {
-    await supabase.from("deck_cards").insert({
+    const { error } = await supabase.from("deck_cards").insert({
       deck_id: deckId,
       card_id: cardId,
       board,
       quantity: newQty,
     });
+    if (error) throw new Error(error.message);
   }
 
   await touchDeck(supabase, deckId);
@@ -347,7 +354,15 @@ export async function deleteDeck(formData: FormData) {
   if (!id) return;
 
   const { supabase, user } = await requireUser();
-  await supabase.from("decks").delete().eq("id", id).eq("user_id", user.id);
+  const { error } = await supabase
+    .from("decks")
+    .delete()
+    .eq("id", id)
+    .eq("user_id", user.id);
+  // Back to the deck with an inline message, same as renameDeck.
+  if (error) {
+    redirect(`/decks/${id}?error=${encodeURIComponent(error.message)}`);
+  }
 
   revalidatePath("/decks");
   redirect("/decks");

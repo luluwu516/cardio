@@ -53,6 +53,10 @@ export async function GET(request: Request) {
     .eq("user_id", user.id)
     .eq("card.game", game)
     .ilike("card.name", `%${q}%`)
+    // Keep each card's variant rows together so the limit can't cut some off
+    // and undercount `owned` for the hits we return.
+    .order("card(name)")
+    .order("card_id")
     .limit(100);
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });

@@ -31,6 +31,10 @@ export function boardForCard(
 export const MAY_BE_SAVED_MESSAGE =
   "The cards may already be saved. Check your wishlists before trying again.";
 
+/** Deleting a deck or wishlist gave no reply, so it may have worked. */
+export const DELETE_LOST_MESSAGE =
+  "It may already be deleted. Check your decks before trying again.";
+
 // Given a deck's card rows (possibly split across main/extra) and what the user
 // owns, compute how many of each card still need buying. Collapses any board
 // split to a single needed-count per card, sums owned quantities across

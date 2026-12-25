@@ -4,15 +4,17 @@ import type { ReactNode } from "react";
 
 import { useOnlineStatus } from "@/lib/useOnlineStatus";
 
-/** Submit button for forms rendered by Server Components: disabled offline, and
- *  asks first when `confirmText` is set. */
+/** Submit button for forms: disabled offline, and asks first when `confirmText`
+ *  is set. */
 export function SubmitButton({
   className,
   confirmText,
+  disabled = false,
   children,
 }: {
   className: string;
   confirmText?: string;
+  disabled?: boolean;
   children: ReactNode;
 }) {
   const online = useOnlineStatus();
@@ -30,7 +32,7 @@ export function SubmitButton({
             }
           : undefined
       }
-      disabled={!online}
+      disabled={disabled || !online}
       title={online ? undefined : "Unavailable offline"}
       className={`${className} disabled:cursor-not-allowed disabled:opacity-40`}
     >

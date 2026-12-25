@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { redirect, RedirectType } from "next/navigation";
+import { redirect } from "next/navigation";
 
 import { createClient } from "@/lib/supabase/server";
 import { defineAction, fail, type ActionResult } from "@/lib/actionResult";
@@ -11,6 +11,7 @@ import {
   computeMissingCards,
   DECK_NAME_MAX,
   DECK_NOTE_MAX,
+  DELETE_LOST_MESSAGE,
   limitText,
   MAY_BE_SAVED_MESSAGE,
 } from "@/lib/cards/deck";
@@ -75,10 +76,12 @@ export async function createDeck(formData: FormData) {
   redirect(`/decks/${data.id}`);
 }
 
-export async function renameDeck(formData: FormData) {
-  const id = String(formData.get("id") ?? "");
-  const name = limitText(String(formData.get("name") ?? ""), DECK_NAME_MAX);
-  if (!id || !name) return;
+export const renameDeck = defineAction(async (
+  id: string,
+  rawName: string,
+): Promise<ActionResult> => {
+  const name = limitText(rawName, DECK_NAME_MAX);
+  if (!name) return fail("Enter a name.");
 
   const { supabase, user } = await requireUser();
   const { error } = await supabase
@@ -86,22 +89,12 @@ export async function renameDeck(formData: FormData) {
     .update({ name })
     .eq("id", id)
     .eq("user_id", user.id);
-  // Back to the deck with an inline message instead of the error boundary.
-  if (error) {
-    redirect(
-      `/decks/${id}?error=${encodeURIComponent(error.message)}`,
-      RedirectType.replace,
-    );
-  }
+  if (error) return fail(error.message);
 
   revalidatePath("/decks");
   revalidatePath(`/decks/${id}`);
-  // Drops the ?error= of an earlier failed try, or its message would stay. Only
-  // then: a redirect resets the editor, losing quantities not yet confirmed.
-  if (formData.has("clearError")) {
-    redirect(`/decks/${id}`, RedirectType.replace);
-  }
-}
+  return { ok: true, data: null };
+});
 
 /**
  * Set the quantity of (game, externalId) in the given deck, if it is still what
@@ -383,21 +376,18 @@ export const addMissingToWishlist = defineAction(async (
   return { ok: true, data: targetWishlistId };
 });
 
-export async function deleteDeck(formData: FormData) {
-  const id = String(formData.get("id") ?? "");
-  if (!id) return;
-
+// No revalidatePath: it would render the deleted deck's page again and show "not
+// found" before the caller can open /decks.
+export const deleteDeck = defineAction(async (
+  id: string,
+): Promise<ActionResult> => {
   const { supabase, user } = await requireUser();
   const { error } = await supabase
     .from("decks")
     .delete()
     .eq("id", id)
     .eq("user_id", user.id);
-  // Back to the deck with an inline message, same as renameDeck.
-  if (error) {
-    redirect(`/decks/${id}?error=${encodeURIComponent(error.message)}`);
-  }
-
-  revalidatePath("/decks");
-  redirect("/decks");
-}
+  // Without a code the reply was lost, so the deck may be deleted.
+  if (error) return fail(error.code ? error.message : DELETE_LOST_MESSAGE);
+  return { ok: true, data: null };
+});

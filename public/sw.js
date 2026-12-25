@@ -10,7 +10,9 @@
 //
 // Strategy:
 //   - static build assets (/_next/static/*, immutable + hashed) → cache-first
-//   - page documents + RSC payloads                             → network-first
+//   - page documents + RSC payloads                             → network-first,
+//     falling back to the cache when offline or when the server answers 503
+//     (the proxy does that while Supabase is down)
 //   - everything else same-origin                               → cache-first
 //   - /api/* and /auth/* (dynamic / security-sensitive)         → passthrough
 //   - non-GET (server actions, mutations) and cross-origin      → passthrough
@@ -18,8 +20,14 @@
 // The cache holds authenticated HTML, so it's wiped on logout — see
 // components/ClearOfflineCache.tsx, mounted on the login page.
 
-// Bump the suffix to force old caches out on the next activate.
+// Bump the suffix only when the format of the cached content changes: it deletes
+// the offline collection from every device on the next activate.
 const CACHE = "cardio-offline-v1";
+
+// Pages put this attribute on the message they show when a query fails. They
+// still answer 200 (loading.tsx has already started the stream), so this is the
+// only way to tell that a page must not replace a good cached copy.
+const DO_NOT_CACHE = "data-offline-skip";
 
 const OFFLINE_HTML = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -80,7 +88,7 @@ self.addEventListener("fetch", (event) => {
   const isRsc =
     req.headers.get("RSC") === "1" || url.searchParams.has("_rsc");
   if (req.mode === "navigate" || isRsc) {
-    event.respondWith(networkFirst(req));
+    event.respondWith(networkFirst(event));
     return;
   }
 
@@ -102,11 +110,21 @@ async function cacheFirst(req) {
   }
 }
 
-async function networkFirst(req) {
+// Reads its own copy of the response, so the page isn't held up.
+async function cachePage(cache, req, res) {
+  const text = await res.clone().text();
+  if (!text.includes(DO_NOT_CACHE)) await cache.put(req, res);
+}
+
+async function networkFirst(event) {
+  const req = event.request;
   const cache = await caches.open(CACHE);
   try {
     const res = await fetch(req);
-    if (res && res.ok) cache.put(req, res.clone());
+    if (res.ok) event.waitUntil(cachePage(cache, req, res.clone()));
+    if (res.status === 503) {
+      return (await cache.match(req, { ignoreSearch: true })) ?? res;
+    }
     return res;
   } catch {
     // `ignoreSearch` so a cached page still matches when Next appends a

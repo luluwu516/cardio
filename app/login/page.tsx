@@ -1,23 +1,21 @@
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 
-import { createClient } from "@/lib/supabase/server";
 import { ClearOfflineCache } from "@/components/ClearOfflineCache";
 import { login, signInWithGoogle } from "./actions";
 
-type SearchParams = Promise<{ error?: string; message?: string }>;
+type SearchParams = Promise<{ error?: string }>;
 
 export default async function LoginPage({
   searchParams,
 }: {
   searchParams: SearchParams;
 }) {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (user) redirect("/");
+  // Set by the proxy for signed-in users. Asking Supabase again here would double
+  // the wait while Auth is down.
+  if ((await headers()).get("x-cardio-user-name")) redirect("/");
 
-  const { error, message } = await searchParams;
+  const { error } = await searchParams;
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-zinc-50 px-4 py-12 dark:bg-black">
@@ -33,11 +31,6 @@ export default async function LoginPage({
         {error ? (
           <div className="rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-700 dark:text-red-300">
             {error}
-          </div>
-        ) : null}
-        {message ? (
-          <div className="rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-700 dark:text-emerald-300">
-            {message}
           </div>
         ) : null}
 

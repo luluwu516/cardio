@@ -23,6 +23,9 @@
 --   * 2026-07-24 derived-columns: added cards.set_name/race/level/colors,
 --     derived from `raw` at insert time, so the /collection loader stops
 --     fetching the multi-KB `raw` blob per row. Includes a one-time backfill.
+--   * 2026-12-24 cards-revoke-update: revoked UPDATE on cards from
+--     authenticated. The 2026-07-14 change only stopped granting it, so
+--     databases created before then still had the privilege (RLS blocked its use).
 -- For future changes to an existing DB, see supabase/migrations/README.md.
 
 -- ============================================================
@@ -146,6 +149,8 @@ alter table public.deck_cards add column if not exists note text;
 -- cache a newly-seen card) but NOT update — otherwise any one user could
 -- overwrite a card row everyone sees. The app only ever inserts-if-missing.
 grant select, insert on public.cards       to authenticated;
+-- Older versions of this file granted UPDATE; leaving it out doesn't take it back.
+revoke update on public.cards from authenticated;
 grant select, insert, update, delete on public.user_cards  to authenticated;
 grant select, insert, update, delete on public.decks       to authenticated;
 grant select, insert, update, delete on public.deck_cards  to authenticated;
@@ -165,8 +170,9 @@ alter table public.user_cards  enable row level security;
 alter table public.decks       enable row level security;
 alter table public.deck_cards  enable row level security;
 
--- cards is shared master data: any authenticated user can read.
--- Writes go through the server (anon/auth role can insert as well; we trust the app code).
+-- cards is shared master data: anyone can read, including the anon role.
+-- Only signed-in users can insert. The database doesn't check what they insert;
+-- we trust the app code.
 drop policy if exists "read cards" on public.cards;
 create policy "read cards" on public.cards
   for select using (true);

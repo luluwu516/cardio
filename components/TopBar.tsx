@@ -13,5 +13,5 @@ export async function TopBar() {
   const h = await headers();
   const name = h.get("x-cardio-user-name");
   if (!name) return null;
-  return <TopBarClient name={name} />;
+  return <TopBarClient name={decodeURIComponent(name)} />;
 }

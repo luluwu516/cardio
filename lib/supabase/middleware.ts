@@ -1,4 +1,5 @@
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
+import type { AuthError } from "@supabase/supabase-js";
 import { NextResponse, type NextRequest } from "next/server";
 
 import { pickDisplayName } from "@/lib/auth/displayName";
@@ -9,8 +10,20 @@ import { pickDisplayName } from "@/lib/auth/displayName";
 const PUBLIC_PATHS = ["/login", "/auth"];
 
 // Request header set on the forwarded request after getUser succeeds.
-// components/TopBar.tsx reads it instead of doing a second auth round-trip.
+// components/TopBar.tsx and app/login/page.tsx read it instead of doing a
+// second auth round-trip.
 const USER_NAME_HEADER = "x-cardio-user-name";
+
+// supabase-js retries a failing token refresh for about 25 seconds, so cap the
+// whole auth check instead of each request.
+const AUTH_TIMEOUT_MS = 5000;
+
+// True when getUser failed because Supabase is unreachable, broken or rate
+// limiting us, which says nothing about whether the user is signed in.
+function isAuthOutage(error: AuthError | null): boolean {
+  if (!error) return false;
+  return !error.status || error.status === 429 || error.status >= 500;
+}
 
 export async function updateSession(request: NextRequest) {
   // Strip any inbound copy of our user-name header so a client can't forge
@@ -20,12 +33,17 @@ export async function updateSession(request: NextRequest) {
 
   // Cookies Supabase wants to write during getUser are collected and applied
   // to the final response at the bottom.
-  const pendingCookies: { name: string; value: string; options: CookieOptions }[] = [];
+  let pendingCookies: { name: string; value: string; options: CookieOptions }[] = [];
+
+  const deadline = AbortSignal.timeout(AUTH_TIMEOUT_MS);
 
   const supabase = createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     {
+      // Past the deadline the leftover retries fail without reaching Supabase,
+      // so they can't rotate the refresh token after we have responded.
+      global: { fetch: (url, init) => fetch(url, { ...init, signal: deadline }) },
       cookies: {
         getAll: () => request.cookies.getAll(),
         setAll: (toSet) => {
@@ -38,15 +56,44 @@ export async function updateSession(request: NextRequest) {
 
   // Required: refreshes the auth token if needed. Calling anything else
   // first risks shipping stale cookies to the browser.
-  const { data: { user } } = await supabase.auth.getUser();
-  if (user) fwdHeaders.set(USER_NAME_HEADER, pickDisplayName(user));
+  const result = await Promise.race([
+    supabase.auth.getUser(),
+    new Promise<null>((resolve) => {
+      deadline.addEventListener("abort", () => resolve(null));
+    }),
+  ]);
+  const user = result?.data.user ?? null;
+  const outage = !result || isAuthOutage(result.error);
 
   const path = request.nextUrl.pathname;
-  const isPublic =
-    path.startsWith("/api/") || PUBLIC_PATHS.some((p) => path.startsWith(p));
+  const isApi = path.startsWith("/api/");
+  const isPublic = isApi || PUBLIC_PATHS.some((p) => path.startsWith(p));
+
+  // supabase-js drops the session when a token refresh gets a 429. Don't pass
+  // that on: the refresh token is still good once the outage ends. A refresh
+  // that succeeded has non-empty values (plus blanks for stale chunks) and must
+  // be kept whole.
+  if (outage && pendingCookies.every((c) => !c.value)) pendingCookies = [];
+
+  // Encoded because header values are Latin-1 only: a name like "吳露" would
+  // otherwise throw here and fail every request. TopBar decodes it.
+  if (user) {
+    fwdHeaders.set(USER_NAME_HEADER, encodeURIComponent(pickDisplayName(user)));
+  }
 
   let response: NextResponse;
-  if (!user && !isPublic) {
+  if (outage && isApi) {
+    // Answer for the route handler: its own client would start the same retries
+    // again, and could clear the session cookies.
+    response = NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  } else if (outage && !isPublic) {
+    // Not a redirect: /login wipes the offline cache, and the user may well be
+    // signed in. The service worker answers a 503 with the cached page.
+    response = new NextResponse(
+      "cardIO can't reach its database right now. Please try again in a few minutes.",
+      { status: 503, headers: { "Cache-Control": "no-store" } },
+    );
+  } else if (!user && !isPublic) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
     response = NextResponse.redirect(url);

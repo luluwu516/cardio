@@ -123,10 +123,13 @@ function buildBaseYgoParams(filters: YgoSearchFilters): URLSearchParams {
   if (filters.set) params.set("cardset", filters.set);
   if (filters.desc) params.set("desc", filters.desc);
   // ATK / DEF support a single comparator each. We use gte for "min" and
-  // post-filter to enforce "max" when present. `level` is sent as an exact
+  // post-filter to enforce "max" when both are present. A lone "max" is sent as
+  // lte, since no comparator would download every card. `level` is sent as an exact
   // match — the UI offers a single dropdown rather than a min/max range.
   if (filters.atkMin !== undefined) params.set("atk", `gte${filters.atkMin}`);
+  else if (filters.atkMax !== undefined) params.set("atk", `lte${filters.atkMax}`);
   if (filters.defMin !== undefined) params.set("def", `gte${filters.defMin}`);
+  else if (filters.defMax !== undefined) params.set("def", `lte${filters.defMax}`);
   if (filters.level !== undefined) params.set("level", String(filters.level));
   if (filters.sort && YGO_SORT_FIELDS.has(filters.sort)) {
     params.set("sort", filters.sort);

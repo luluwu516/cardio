@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { mtgPrimaryType } from "@/lib/cards/rawFields";
 import { parseGameParam, type Game } from "@/lib/cards/types";
+import { callAction } from "@/lib/actionResult";
 import { csvEscape, downloadBlob, ymd } from "@/lib/csv";
 
 import { exportCollectionBackup } from "./actions";
@@ -364,7 +365,7 @@ export function CollectionList({ rows }: { rows: CollectionRow[] }) {
     setBackupError(null);
     setBackupMsg(null);
     try {
-      const csv = await exportCollectionBackup();
+      const csv = await callAction(exportCollectionBackup);
       downloadBlob(
         csv,
         `cardio-backup-${ymd(new Date())}.csv`,

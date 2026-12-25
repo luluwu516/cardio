@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, useTransition } from "react";
 
+import { callAction } from "@/lib/actionResult";
 import type { Game, SearchHit } from "@/lib/cards/types";
 import { SearchInput } from "@/components/SearchInput";
 import { useOnlineStatus } from "@/lib/useOnlineStatus";
@@ -151,7 +152,7 @@ export function DeckEditor({
   async function handleNote(cardId: string, note: string) {
     setError(null);
     try {
-      await setWishlistNote(deckId, cardId, note);
+      await callAction(setWishlistNote, deckId, cardId, note);
     } catch (e) {
       setError((e as Error).message);
       throw e; // so NoteField doesn't claim it saved
@@ -249,7 +250,13 @@ export function DeckEditor({
     setError(null);
     startTransition(async () => {
       try {
-        await changeDeckCardQuantity(deckId, deckGame, externalId, delta);
+        await callAction(
+          changeDeckCardQuantity,
+          deckId,
+          deckGame,
+          externalId,
+          delta,
+        );
       } catch (e) {
         setPending((p) => ({ ...p, [externalId]: delta }));
         setError((e as Error).message);
@@ -316,7 +323,9 @@ export function DeckEditor({
                 <div className="absolute right-0 z-20 mt-1 w-56 overflow-hidden rounded-md border border-zinc-200 bg-white text-sm shadow-lg dark:border-zinc-700 dark:bg-zinc-900">
                   <button
                     onClick={() =>
-                      pushBuylist(() => createWishlistFromDeck(deckId))
+                      pushBuylist(() =>
+                        callAction(createWishlistFromDeck, deckId),
+                      )
                     }
                     className="block w-full px-3 py-2 text-left hover:bg-zinc-100 dark:hover:bg-zinc-800"
                   >
@@ -332,7 +341,7 @@ export function DeckEditor({
                           key={w.id}
                           onClick={() =>
                             pushBuylist(() =>
-                              addMissingToWishlist(deckId, w.id),
+                              callAction(addMissingToWishlist, deckId, w.id),
                             )
                           }
                           className="block w-full truncate px-3 py-2 text-left hover:bg-zinc-100 dark:hover:bg-zinc-800"

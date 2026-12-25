@@ -86,7 +86,7 @@ There is no Supabase CLI or migration runner. `schema.sql` is the source of trut
 ## UI conventions
 
 - **Quantity edits are staged:** −/+ changes a local delta and only Confirm writes. On failure, keep or restore the delta and show the error.
-- **Errors appear inline.** Actions called from client code throw and the caller catches; form actions redirect back with `?error=`. Check the `error` of every Supabase write, since the client returns errors rather than throwing.
+- **Errors appear inline.** Next.js hides thrown Server Action messages in production, so actions called from client code return expected errors: wrap them in `defineAction`, return `fail(message)`, and call them with `callAction` inside a `try`/`catch` (`lib/actionResult.ts`). `callAction` throws on a returned error, and calling the action directly is a type error. Don't wrap `redirect()` in a `try`; it works by throwing. Form actions redirect back with `?error=`. Check the `error` of every Supabase write, since the client returns errors rather than throwing.
 - **Search is submit-driven** on `/search` and in the deck editor (draft vs committed state). `/collection` filters live in the browser over all rows.
 - **View state is mirrored to the URL** so Back restores it. `/collection` uses `history.replaceState` deliberately; a debounced router call loses params when the user taps a card quickly.
 - **Offline is read-only.** Disable anything needing the network with `useOnlineStatus()`.
@@ -116,5 +116,4 @@ Confirmed in the code and not yet fixed. Remove entries as they are resolved.
 - During a Supabase Auth outage, searches show "Unauthorized", as if the user were signed out.
 - Offline, a page opened by tapping a link can be older than the same page opened directly, because the service worker caches the two separately.
 - Opening `/login` during an outage still wipes the offline collection, and nothing tells the user when a page comes from the offline cache because of a 503.
-- Next.js hides thrown Server Action messages in production, so inline errors from client-called actions show generic text there (the real message appears only in dev). Showing the real text means returning the error instead of throwing it.
 - When a read fails, the page shows the raw error text, e.g. "fetch failed", instead of a message the user can act on.

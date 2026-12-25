@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
 import { createClient } from "@/lib/supabase/server";
+import { defineAction, fail, type ActionResult } from "@/lib/actionResult";
 import { fetchCardRow } from "@/lib/cards/upsert";
 import type { Game } from "@/lib/cards/types";
 
@@ -16,14 +17,14 @@ import type { Game } from "@/lib/cards/types";
  * - delta < 0 is a no-op when nothing of that variant is owned.
  * - resulting quantity ≤ 0 deletes the row entirely.
  */
-export async function applyDelta(
+export const applyDelta = defineAction(async (
   game: Game,
   externalId: string,
   variant: string,
   delta: number,
-) {
-  if (!Number.isFinite(delta) || delta === 0) return;
-  if (!variant) throw new Error("variant is required");
+): Promise<ActionResult> => {
+  if (!Number.isFinite(delta) || delta === 0) return { ok: true, data: null };
+  if (!variant) return fail("variant is required");
 
   const supabase = await createClient();
   const {
@@ -38,17 +39,19 @@ export async function applyDelta(
     .eq("game", game)
     .eq("external_id", externalId)
     .maybeSingle();
-  if (cardError) throw new Error(cardError.message);
+  if (cardError) return fail(cardError.message);
   let cardId = existingCard?.id ?? null;
 
   if (!cardId) {
-    if (delta < 0) return; // nothing to remove
-    const row = await fetchCardRow(game, externalId);
+    if (delta < 0) return { ok: true, data: null }; // nothing to remove
+    const fetched = await fetchCardRow(game, externalId);
+    if (!fetched.ok) return fetched;
+    const row = fetched.data;
     // Insert if missing — never update a shared card row (RLS forbids update).
     const { error } = await supabase
       .from("cards")
       .upsert(row, { onConflict: "game,external_id", ignoreDuplicates: true });
-    if (error) throw error;
+    if (error) return fail(error.message);
     // Re-select the id: ignoreDuplicates returns nothing on the race where
     // another client inserted the same new card between our check and insert.
     const { data: card, error: selError } = await supabase
@@ -57,7 +60,7 @@ export async function applyDelta(
       .eq("game", game)
       .eq("external_id", externalId)
       .single();
-    if (selError) throw selError;
+    if (selError) return fail(selError.message);
     cardId = card.id;
   }
 
@@ -68,26 +71,26 @@ export async function applyDelta(
     .eq("card_id", cardId)
     .eq("variant", variant)
     .maybeSingle();
-  if (ownedError) throw new Error(ownedError.message);
+  if (ownedError) return fail(ownedError.message);
 
   const newQty = (existing?.quantity ?? 0) + delta;
 
-  // Supabase returns write errors instead of throwing; rethrow so the picker
-  // keeps the pending change and shows the failure.
+  // Supabase returns write errors instead of throwing; pass them on so the
+  // picker keeps the pending change and shows the failure.
   if (newQty <= 0) {
     if (existing) {
       const { error } = await supabase
         .from("user_cards")
         .delete()
         .eq("id", existing.id);
-      if (error) throw new Error(error.message);
+      if (error) return fail(error.message);
     }
   } else if (existing) {
     const { error } = await supabase
       .from("user_cards")
       .update({ quantity: newQty })
       .eq("id", existing.id);
-    if (error) throw new Error(error.message);
+    if (error) return fail(error.message);
   } else {
     const { error } = await supabase.from("user_cards").insert({
       user_id: user.id,
@@ -95,12 +98,13 @@ export async function applyDelta(
       variant,
       quantity: newQty,
     });
-    if (error) throw new Error(error.message);
+    if (error) return fail(error.message);
   }
 
   revalidatePath("/collection");
   revalidatePath("/cards", "layout");
-}
+  return { ok: true, data: null };
+});
 
 /** Hard remove: deletes every user_cards row for this card, all variants. */
 export async function removeAllFromCollection(

@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 
+import { callAction } from "@/lib/actionResult";
 import type { Game } from "@/lib/cards/types";
 import { YGO_RARITY_ORDER } from "@/lib/cards/variants";
 import { applyDelta } from "@/app/search/actions";
@@ -88,7 +89,7 @@ export function VariantPicker({
     setError(null);
     startTransition(async () => {
       try {
-        await applyDelta(game, externalId, variant, delta);
+        await callAction(applyDelta, game, externalId, variant, delta);
         setOwned((o) => ({
           ...o,
           [variant]: Math.max(0, (o[variant] ?? 0) + delta),

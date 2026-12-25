@@ -34,6 +34,9 @@ export function defineAction<Args extends unknown[], T>(
   return fn as unknown as Action<Args, T>;
 }
 
+/** Thrown when no usable reply came back, so the action may still have saved. */
+export class LostReplyError extends Error {}
+
 /** Runs an action from client code. Returns its data, or throws an Error whose
  *  message can be shown to the user. */
 export async function callAction<Args extends unknown[], T>(
@@ -44,7 +47,7 @@ export async function callAction<Args extends unknown[], T>(
   try {
     result = await (action as unknown as ActionFn<Args, T>)(...args);
   } catch (e) {
-    throw new Error(thrownMessage(e));
+    throw thrownError(e);
   }
   if (!result.ok) throw new Error(result.error);
   return result.data;
@@ -52,23 +55,25 @@ export async function callAction<Args extends unknown[], T>(
 
 // The action gave no result: the connection dropped, the server crashed, or the
 // action redirected.
-function thrownMessage(e: unknown): string {
+function thrownError(e: unknown): Error {
   // Browsers reject a failed fetch with a TypeError ("Failed to fetch" in
   // Chrome, "Load failed" in Safari).
   if (e instanceof TypeError) {
-    return "Couldn't reach cardIO. Check your connection and try again.";
+    return new LostReplyError(
+      "Couldn't reach cardIO. Check your connection and try again.",
+    );
   }
   // The page was opened before the latest deployment. Checked by name because
   // Next's own helper can't be imported in a file the server also uses.
   if (e instanceof Error && e.name === "UnrecognizedActionError") {
-    return "cardIO was updated. Reload the page and try again.";
+    return new Error("cardIO was updated. Reload the page and try again.");
   }
   const digest = (e as { digest?: unknown } | null)?.digest;
   // Next's router is already opening the target page; this only shows until then.
   if (typeof digest === "string" && digest.startsWith("NEXT_REDIRECT")) {
-    return "Your session has ended. Please sign in again.";
+    return new Error("Your session has ended. Please sign in again.");
   }
   // A crash, whose text Next hides, or a reply that isn't an action result, such
   // as the proxy's 503.
-  return UNKNOWN_ERROR;
+  return new LostReplyError(UNKNOWN_ERROR);
 }

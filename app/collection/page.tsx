@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { Suspense } from "react";
 
 import { createClient } from "@/lib/supabase/server";
@@ -107,16 +106,6 @@ export default async function CollectionPage() {
       {error ? null : <SaveForOffline />}
       {error ? (
         <LoadError>{error.message}</LoadError>
-      ) : rows.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-zinc-300 p-6 text-center text-sm text-zinc-500 dark:border-zinc-700">
-          <p>No cards yet.</p>
-          <Link
-            href="/search"
-            className="mt-2 inline-block font-medium text-zinc-900 underline dark:text-zinc-100"
-          >
-            Search and add your first card →
-          </Link>
-        </div>
       ) : (
         <Suspense fallback={null}>
           <CollectionList rows={rows} />

@@ -3,12 +3,14 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState } from "react";
 
-import { callAction } from "@/lib/actionResult";
+import { callAction, LostReplyError } from "@/lib/actionResult";
 import type { Game, SearchHit } from "@/lib/cards/types";
 import { SearchInput } from "@/components/SearchInput";
 import { useOnlineStatus } from "@/lib/useOnlineStatus";
+import { useQuantityEdits } from "@/lib/useQuantityEdits";
+import { QuantityProblems } from "@/components/QuantityProblems";
 import {
   addMissingToWishlist,
   changeDeckCardQuantity,
@@ -88,12 +90,6 @@ export function DeckEditor({
   const [results, setResults] = useState<SearchHit[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // Uncommitted +/− deltas keyed by externalId, shared between the search
-  // results row and the board rows so the same card adjusted in either place
-  // accumulates into one Confirm.
-  const [pending, setPending] = useState<Record<string, number>>({});
-  const [committing, setCommitting] = useState<Record<string, boolean>>({});
-  const [, startTransition] = useTransition();
   // Deck search and edits both need the network; disable them offline. Viewing
   // a cached deck stays read-only. (Export buylist is client-side — stays on.)
   const online = useOnlineStatus();
@@ -124,6 +120,10 @@ export function DeckEditor({
     for (const c of extraCards) m.set(c.externalId, c.inDeck);
     return m;
   }, [mainCards, extraCards]);
+  // Unconfirmed changes keyed by externalId, shared between the search results
+  // row and the board rows so the same card adjusted in either place
+  // accumulates into one Confirm.
+  const edits = useQuantityEdits(inDeckByExt);
 
   const missingRows: MissingRow[] = [...mainCards, ...extraCards]
     .map((c) => {
@@ -168,7 +168,12 @@ export function DeckEditor({
       const targetId = await run();
       router.push(`/decks/${targetId}`);
     } catch (e) {
-      setError((e as Error).message);
+      // Sending this again would add the cards twice or make a second wishlist.
+      setError(
+        e instanceof LostReplyError
+          ? "The cards may already be saved. Check your wishlists before trying again."
+          : (e as Error).message,
+      );
     } finally {
       setWlBusy(false);
     }
@@ -221,53 +226,11 @@ export function DeckEditor({
     setError(null);
   }
 
-  function adjust(externalId: string, sign: 1 | -1) {
-    if (committing[externalId]) return;
-    const committedQty = inDeckByExt.get(externalId) ?? 0;
-    setPending((p) => {
-      const cur = p[externalId] ?? 0;
-      const next = cur + sign;
-      // Clamp so display can't go below 0.
-      if (committedQty + next < 0) return p;
-      const out = { ...p };
-      if (next === 0) delete out[externalId];
-      else out[externalId] = next;
-      return out;
-    });
-  }
-
   function confirm(externalId: string) {
-    const delta = pending[externalId] ?? 0;
-    if (delta === 0 || committing[externalId] || !online) return;
-    setCommitting((c) => ({ ...c, [externalId]: true }));
-    // Clear pending optimistically so once server revalidation updates the
-    // props the row's display matches. Restore on failure.
-    setPending((p) => {
-      const next = { ...p };
-      delete next[externalId];
-      return next;
-    });
-    setError(null);
-    startTransition(async () => {
-      try {
-        await callAction(
-          changeDeckCardQuantity,
-          deckId,
-          deckGame,
-          externalId,
-          delta,
-        );
-      } catch (e) {
-        setPending((p) => ({ ...p, [externalId]: delta }));
-        setError((e as Error).message);
-      } finally {
-        setCommitting((c) => {
-          const next = { ...c };
-          delete next[externalId];
-          return next;
-        });
-      }
-    });
+    if (!online) return;
+    edits.confirm(externalId, (change) =>
+      callAction(changeDeckCardQuantity, deckId, deckGame, externalId, change),
+    );
   }
 
   // Store mode fully replaces the editor with the read-only shopping view.
@@ -281,8 +244,17 @@ export function DeckEditor({
     );
   }
 
+  const shownIds = new Set([
+    ...inDeckByExt.keys(),
+    ...display.map((hit) => hit.external_id),
+  ]);
+
   return (
     <>
+      <QuantityProblems
+        problems={edits.hiddenProblems((id) => shownIds.has(id))}
+        onDismiss={edits.dismiss}
+      />
       {isWishlist ? (
         <div className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-zinc-200 bg-white p-3 dark:border-zinc-800 dark:bg-zinc-900">
           <div className="min-w-0">
@@ -429,11 +401,12 @@ export function DeckEditor({
         <ul className="space-y-2">
           {display.map((hit) => {
             const key = hit.external_id;
-            const inDeck = inDeckByExt.get(key) ?? 0;
-            const delta = pending[key] ?? 0;
-            const dirty = delta !== 0;
-            const isCommitting = !!committing[key];
-            const displayQty = Math.max(0, inDeck + delta);
+            const {
+              quantity: displayQty,
+              dirty,
+              saving: isCommitting,
+              error: saveError,
+            } = edits.view(key);
             const alreadyInDeck = displayQty > 0;
             return (
               <li
@@ -483,7 +456,7 @@ export function DeckEditor({
                     </Link>
                     <div className="flex shrink-0 items-center gap-1 self-end sm:self-auto">
                       <button
-                        onClick={() => adjust(hit.external_id, -1)}
+                        onClick={() => edits.adjust(key, hit.name, -1)}
                         disabled={isCommitting || displayQty === 0 || !online}
                         aria-label="Remove one from deck"
                         className="h-8 w-8 rounded-md border border-zinc-300 text-sm hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-zinc-700 dark:hover:bg-zinc-800"
@@ -501,7 +474,7 @@ export function DeckEditor({
                         {displayQty}
                       </span>
                       <button
-                        onClick={() => adjust(hit.external_id, +1)}
+                        onClick={() => edits.adjust(key, hit.name, +1)}
                         disabled={isCommitting || !online}
                         aria-label="Add to deck"
                         className="h-8 w-8 rounded-md border border-zinc-300 text-sm hover:bg-zinc-100 disabled:opacity-60 dark:border-zinc-700 dark:hover:bg-zinc-800"
@@ -509,7 +482,7 @@ export function DeckEditor({
                         +
                       </button>
                       <button
-                        onClick={() => confirm(hit.external_id)}
+                        onClick={() => confirm(key)}
                         disabled={!dirty || isCommitting || !online}
                         className="ml-1 h-8 rounded-md bg-zinc-900 px-3 text-xs font-medium text-white hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-white dark:text-black dark:hover:bg-zinc-200"
                       >
@@ -518,6 +491,11 @@ export function DeckEditor({
                     </div>
                   </div>
                 </div>
+                {saveError ? (
+                  <p className="text-xs text-red-600 dark:text-red-400">
+                    {saveError}
+                  </p>
+                ) : null}
               </li>
             );
           })}
@@ -528,9 +506,7 @@ export function DeckEditor({
         <BoardSection
           title="Cards"
           cards={mainCards}
-          pending={pending}
-          committing={committing}
-          onAdjust={adjust}
+          edits={edits}
           onConfirm={confirm}
           onNote={handleNote}
           online={online}
@@ -542,9 +518,7 @@ export function DeckEditor({
           <BoardSection
             title="Main"
             cards={mainCards}
-            pending={pending}
-            committing={committing}
-            onAdjust={adjust}
+            edits={edits}
             onConfirm={confirm}
             online={online}
             bounds={deckGame === "YGO" ? YGO_BOUNDS.main : null}
@@ -553,9 +527,7 @@ export function DeckEditor({
             <BoardSection
               title="Extra"
               cards={extraCards}
-              pending={pending}
-              committing={committing}
-              onAdjust={adjust}
+              edits={edits}
               onConfirm={confirm}
               online={online}
               bounds={YGO_BOUNDS.extra}
@@ -571,9 +543,7 @@ export function DeckEditor({
 function BoardSection({
   title,
   cards,
-  pending,
-  committing,
-  onAdjust,
+  edits,
   onConfirm,
   onNote,
   online,
@@ -582,9 +552,7 @@ function BoardSection({
 }: {
   title: string;
   cards: DeckCardDisplay[];
-  pending: Record<string, number>;
-  committing: Record<string, boolean>;
-  onAdjust: (externalId: string, sign: 1 | -1) => void;
+  edits: ReturnType<typeof useQuantityEdits>;
   onConfirm: (externalId: string) => void;
   /** When set, each row shows an editable note (wanted rarity / printing). */
   onNote?: (cardId: string, note: string) => Promise<void>;
@@ -631,10 +599,12 @@ function BoardSection({
         <ul className="space-y-2">
           {cards.map((dc) => {
             const missing = Math.max(0, dc.inDeck - dc.owned);
-            const delta = pending[dc.externalId] ?? 0;
-            const dirty = delta !== 0;
-            const isCommitting = !!committing[dc.externalId];
-            const displayQty = Math.max(0, dc.inDeck + delta);
+            const {
+              quantity: displayQty,
+              dirty,
+              saving: isCommitting,
+              error: saveError,
+            } = edits.view(dc.externalId);
             const hasViolation = !!dc.violation;
             return (
               <li
@@ -688,7 +658,7 @@ function BoardSection({
                     </Link>
                     <div className="flex shrink-0 items-center gap-1 self-end sm:self-auto">
                       <button
-                        onClick={() => onAdjust(dc.externalId, -1)}
+                        onClick={() => edits.adjust(dc.externalId, dc.name, -1)}
                         disabled={isCommitting || displayQty === 0 || !online}
                         aria-label="Decrease"
                         className="h-8 w-8 rounded-md border border-zinc-300 text-sm hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-zinc-700 dark:hover:bg-zinc-800"
@@ -704,7 +674,7 @@ function BoardSection({
                         {displayQty}
                       </span>
                       <button
-                        onClick={() => onAdjust(dc.externalId, +1)}
+                        onClick={() => edits.adjust(dc.externalId, dc.name, +1)}
                         disabled={isCommitting || !online}
                         aria-label="Increase"
                         className="h-8 w-8 rounded-md border border-zinc-300 text-sm hover:bg-zinc-100 disabled:opacity-60 dark:border-zinc-700 dark:hover:bg-zinc-800"
@@ -721,6 +691,11 @@ function BoardSection({
                     </div>
                   </div>
                 </div>
+                {saveError ? (
+                  <p className="text-xs text-red-600 dark:text-red-400">
+                    {saveError}
+                  </p>
+                ) : null}
                 {onNote ? (
                   <NoteField
                     initial={dc.note ?? ""}

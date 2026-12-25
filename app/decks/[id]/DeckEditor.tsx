@@ -169,7 +169,7 @@ export function DeckEditor({
   );
 
   async function pushBuylist(run: () => Promise<string>) {
-    if (wlBusy) return;
+    if (wlBusy || edits.hasEdits) return;
     setWlBusy(true);
     setError(null);
     setWlMenuOpen(false);
@@ -254,6 +254,9 @@ export function DeckEditor({
     ...inDeckByExt.keys(),
     ...display.map((hit) => hit.external_id),
   ]);
+  const hiddenEdits = edits.hiddenEdits((id) => shownIds.has(id));
+  // Their errors are shown in the list of hidden edits.
+  for (const { key } of hiddenEdits) shownIds.add(key);
 
   return (
     <>
@@ -261,6 +264,46 @@ export function DeckEditor({
         problems={edits.hiddenProblems((id) => shownIds.has(id))}
         onDismiss={edits.dismiss}
       />
+      {hiddenEdits.length > 0 ? (
+        <section className="mb-4 rounded-lg border border-zinc-200 bg-white p-3 dark:border-zinc-800 dark:bg-zinc-900">
+          <h2 className="mb-2 text-sm font-medium">Not confirmed yet</h2>
+          <ul className="space-y-2">
+            {hiddenEdits.map((e) => (
+              <li key={e.key}>
+                <div className="flex items-center justify-between gap-3">
+                  <p className="min-w-0 text-sm">
+                    <span className="block truncate">{e.name}</span>
+                    <span className="text-xs tabular-nums text-zinc-500">
+                      {e.expected} → {e.target}
+                    </span>
+                  </p>
+                  <div className="flex shrink-0 gap-1">
+                    <button
+                      onClick={() => edits.cancel(e.key)}
+                      disabled={e.saving}
+                      className="h-8 rounded-md border border-zinc-300 px-3 text-xs font-medium hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-zinc-700 dark:hover:bg-zinc-800"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      onClick={() => confirm(e.key)}
+                      disabled={e.saving || !online}
+                      className="h-8 rounded-md bg-zinc-900 px-3 text-xs font-medium text-white hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-white dark:text-black dark:hover:bg-zinc-200"
+                    >
+                      {e.saving ? "Saving…" : "Confirm"}
+                    </button>
+                  </div>
+                </div>
+                {e.error ? (
+                  <p className="text-xs text-red-600 dark:text-red-400">
+                    {e.error}
+                  </p>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
       {isWishlist ? (
         <div className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-zinc-200 bg-white p-3 dark:border-zinc-800 dark:bg-zinc-900">
           <div className="min-w-0">
@@ -269,6 +312,12 @@ export function DeckEditor({
               {mainCards.length} card{mainCards.length === 1 ? "" : "s"}
               {wishlistTotal > 0 ? ` · ~$${wishlistTotal.toFixed(2)}` : ""}
             </p>
+            {/* Not said in Store mode itself, which is shown to shop staff. */}
+            {edits.hasEdits ? (
+              <p className="text-xs text-zinc-500">
+                Store mode leaves out changes you haven&apos;t confirmed.
+              </p>
+            ) : null}
           </div>
           <button
             onClick={() => {
@@ -290,18 +339,27 @@ export function DeckEditor({
                 {missingRows.length} card{missingRows.length === 1 ? "" : "s"}
                 {estTotal > 0 ? ` · ~$${estTotal.toFixed(2)} TCGPlayer` : ""}
               </p>
+              {edits.hasEdits ? (
+                <p className="text-xs text-zinc-500">
+                  Confirm or undo your quantity changes to add these to a
+                  wishlist.
+                </p>
+              ) : null}
             </div>
             <div className="relative shrink-0">
               <button
                 onClick={() => setWlMenuOpen((v) => !v)}
-                disabled={wlBusy || !online}
+                disabled={wlBusy || !online || edits.hasEdits}
                 title={online ? undefined : "Unavailable offline"}
                 className="rounded-md bg-zinc-900 px-3 py-2 text-sm font-medium text-white hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-white dark:text-black dark:hover:bg-zinc-200"
               >
                 {wlBusy ? "Working…" : "Add to wishlist ▾"}
               </button>
               {wlMenuOpen ? (
-                <div className="absolute right-0 z-20 mt-1 w-56 overflow-hidden rounded-md border border-zinc-200 bg-white text-sm shadow-lg dark:border-zinc-700 dark:bg-zinc-900">
+                <fieldset
+                  disabled={edits.hasEdits}
+                  className="absolute right-0 z-20 mt-1 w-56 min-w-0 overflow-hidden rounded-md border border-zinc-200 bg-white text-sm shadow-lg disabled:opacity-60 dark:border-zinc-700 dark:bg-zinc-900"
+                >
                   <button
                     onClick={() =>
                       pushBuylist(() =>
@@ -332,7 +390,7 @@ export function DeckEditor({
                       ))}
                     </>
                   ) : null}
-                </div>
+                </fieldset>
               ) : null}
             </div>
           </div>
@@ -514,6 +572,7 @@ export function DeckEditor({
       {isWishlist ? (
         <BoardSection
           title="Cards"
+          isWishlist
           cards={mainCards}
           edits={edits}
           onConfirm={confirm}
@@ -551,6 +610,7 @@ export function DeckEditor({
 
 function BoardSection({
   title,
+  isWishlist = false,
   cards,
   edits,
   onConfirm,
@@ -560,6 +620,8 @@ function BoardSection({
   emptyHint = "No cards yet. Use the search above to add.",
 }: {
   title: string;
+  /** Quantities are copies still to buy, so nothing counts as missing. */
+  isWishlist?: boolean;
   cards: DeckCardDisplay[];
   edits: ReturnType<typeof useQuantityEdits>;
   onConfirm: (externalId: string) => void;
@@ -570,10 +632,9 @@ function BoardSection({
   emptyHint?: string;
 }) {
   const totalCards = cards.reduce((s, c) => s + c.inDeck, 0);
-  const missingTotal = cards.reduce(
-    (s, c) => s + Math.max(0, c.inDeck - c.owned),
-    0,
-  );
+  const missingOf = (c: DeckCardDisplay) =>
+    isWishlist ? 0 : Math.max(0, c.inDeck - c.owned);
+  const missingTotal = cards.reduce((s, c) => s + missingOf(c), 0);
   const outOfBounds =
     bounds !== null && (totalCards < bounds.min || totalCards > bounds.max);
 
@@ -607,7 +668,7 @@ function BoardSection({
       ) : (
         <ul className="space-y-2">
           {cards.map((dc) => {
-            const missing = Math.max(0, dc.inDeck - dc.owned);
+            const missing = missingOf(dc);
             const {
               quantity: displayQty,
               dirty,

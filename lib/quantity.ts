@@ -44,6 +44,14 @@ export function stepEdit(
   return { ...base, target };
 }
 
+/** What is left after the user cancels an edit: a message when a failed save may
+ *  have stored it anyway, or null when nothing was sent. */
+export function cancelMessage(edit: QuantityEdit): string | null {
+  return edit.unsure
+    ? "Cancelled, but an earlier try may have been saved. Open this page again to check."
+    : null;
+}
+
 /** Server Action arguments aren't checked at runtime, so check them here. */
 export function isValidChange(change: QuantityChange): boolean {
   const ok = (n: unknown) => Number.isSafeInteger(n) && (n as number) >= 0;

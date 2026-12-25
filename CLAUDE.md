@@ -76,7 +76,7 @@ There is no Supabase CLI or migration runner. `schema.sql` is the source of trut
 ## Domain rules
 
 - **Aliases:** `lib/cards/aliases.ts` corrects outdated upstream names. Pass names through `applyAlias` wherever they are displayed or used in a TCGPlayer link, and use `aliasesMatching` in searches. Never write the alias to the database.
-- **Rarities:** YGOPRODeck returns junk rarities. Go through `lib/cards/variants.ts`; unknown but plausible values are kept on purpose.
+- **Rarities:** YGOPRODeck returns junk rarities. Go through `lib/cards/variants.ts`; unknown but plausible values are kept on purpose. A rarity the user types goes through `resolveTypedRarity`, so another spelling doesn't become a second row. Rows already stored under a junk or misspelled rarity must stay visible and editable; never rename or merge them automatically.
 - **Boards:** `boardForCard` sends Fusion/Synchro/Xyz/Link to `extra`. A card sits on one board per deck. `side` and `commander` are allowed by the schema but have no UI.
 - **Deck checks** (YGO main 40–60, extra 0–15, copies per TCG banlist) only warn; they never block an edit.
 - **Wishlist quantities** are copies still to buy, with owned ones already left out. Never subtract `owned` from them again.

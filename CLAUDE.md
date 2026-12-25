@@ -63,10 +63,10 @@ supabase/schema.sql       Entire database schema
 
 1. **`cards` is insert-only for clients.** RLS has no UPDATE policy. Insert with `upsert(..., { onConflict: "game,external_id", ignoreDuplicates: true })`, then re-select the id, because skipped duplicates are not returned.
 2. **No `service_role` key.** Everything runs under the user's RLS-scoped session. New tables need both explicit `grant`s and RLS policies; tables created by SQL get no automatic grants.
-3. **PostgREST silently truncates at 1000 rows.** Any query that can exceed that must page with `.order("id").range(...)`, as in `app/collection/page.tsx`.
+3. **PostgREST silently truncates at 1000 rows.** Any query that can exceed that must page with `.gt("id", lastId).order("id").limit(1000)`, as in `app/collection/page.tsx`. Don't use `.range()`: it counts rows, so a row deleted between two pages makes it skip another one.
 4. **`/collection` must not select `raw`.** It is the landing page and `raw` is several KB per row. Use the derived columns `set_name`, `race`, `level`, `colors`. Adding one means updating `schema.sql` (column + backfill), `lib/cards/rawFields.ts`, `lib/cards/upsert.ts` and `importCollectionBackup`.
 5. **`cards.raw` is frozen when first cached.** Prices and banlist status go stale, so the deck page refetches prices for missing cards and pulls the current banlist.
-6. **Backup/restore must round-trip without calling the card APIs.** Restore sends 100-row batches to stay under the Server Action body limit, and must stay idempotent.
+6. **Backup/restore must round-trip without calling the card APIs.** Restore sends 100-row batches to stay under the Server Action body limit, and must stay idempotent. A row without a valid `raw` may update the quantity of an existing card, but never create the card: `cards` rows can't be corrected afterwards. The CSV format lives in `lib/backup.ts`; files made by older versions must stay importable.
 
 ### Schema changes
 

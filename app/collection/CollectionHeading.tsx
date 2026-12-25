@@ -4,13 +4,9 @@ import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { callAction } from "@/lib/actionResult";
-import { parseCsv } from "@/lib/csv";
+import { rowsFromCsv, skippedText, type ImportResult } from "@/lib/backup";
 import { useOnlineStatus } from "@/lib/useOnlineStatus";
-import {
-  importCollectionBackup,
-  type ImportResult,
-  type ImportRow,
-} from "./actions";
+import { importCollectionBackup } from "./actions";
 
 // How long the "Collection" title must be held before the (rarely needed)
 // restore-import control appears. Deliberately long so it's never triggered by
@@ -20,56 +16,6 @@ const HOLD_MS = 6000;
 // Send rows to the server action in small batches: a full backup embeds each
 // card's `raw`, so one payload could blow past the server-action body limit.
 const IMPORT_BATCH = 100;
-
-// Map parsed CSV (rows of fields) to ImportRows by header name, so column order
-// or extra columns don't matter. Requires the identity + ownership columns;
-// the rest (incl. raw) are optional — a human-readable export imports too, just
-// without raw.
-function rowsFromCsv(text: string): ImportRow[] {
-  const table = parseCsv(text);
-  if (table.length < 2) return [];
-  const header = table[0].map((h) => h.trim());
-  const col = (name: string) => header.indexOf(name);
-  for (const required of ["game", "external_id", "variant", "quantity"]) {
-    if (col(required) === -1) {
-      throw new Error(`Missing required column: ${required}`);
-    }
-  }
-  const out: ImportRow[] = [];
-  for (let r = 1; r < table.length; r++) {
-    const fields = table[r];
-    if (fields.length === 1 && fields[0] === "") continue; // blank line
-    const get = (name: string) => {
-      const i = col(name);
-      return i >= 0 ? (fields[i] ?? "") : "";
-    };
-    let raw: unknown = null;
-    const rawStr = get("raw");
-    if (rawStr) {
-      try {
-        raw = JSON.parse(rawStr);
-      } catch {
-        raw = null;
-      }
-    }
-    out.push({
-      game: get("game"),
-      external_id: get("external_id"),
-      name: get("name"),
-      type: get("type") || null,
-      frame_type: get("frame_type") || null,
-      description: get("description") || null,
-      image_url: get("image_url") || null,
-      mana_cost: get("mana_cost") || null,
-      attribute: get("attribute") || null,
-      raw,
-      variant: get("variant"),
-      quantity: Number(get("quantity")),
-      created_at: get("created_at") || null,
-    });
-  }
-  return out;
-}
 
 export function CollectionHeading() {
   const router = useRouter();
@@ -108,11 +54,18 @@ export function CollectionHeading() {
     setBusy(true);
     setError(null);
     setMessage(null);
+    const total: ImportResult = {
+      cards: 0,
+      entries: 0,
+      noCardData: 0,
+      invalid: 0,
+    };
+    let rowsInFile = 0;
     try {
       const text = await file.text();
       const rows = rowsFromCsv(text);
       if (rows.length === 0) throw new Error("No rows found in the file.");
-      const total: ImportResult = { cards: 0, entries: 0, skipped: 0 };
+      rowsInFile = rows.length;
       for (let i = 0; i < rows.length; i += IMPORT_BATCH) {
         const res = await callAction(
           importCollectionBackup,
@@ -120,17 +73,24 @@ export function CollectionHeading() {
         );
         total.cards += res.cards;
         total.entries += res.entries;
-        total.skipped += res.skipped;
+        total.noCardData += res.noCardData;
+        total.invalid += res.invalid;
       }
       setMessage(
-        `Imported ${total.entries} entries (${total.cards} cards)` +
-          (total.skipped ? `, skipped ${total.skipped}.` : "."),
+        `Imported ${total.entries} entries (${total.cards} cards).` +
+          skippedText(total),
       );
-      router.refresh();
     } catch (err) {
-      setError((err as Error).message);
+      const reason = (err as Error).message;
+      setError(
+        rowsInFile === 0
+          ? reason
+          : `imported ${total.entries} of ${rowsInFile} rows before it stopped. You can import the same file again to finish. Reason: ${reason}`,
+      );
     } finally {
       setBusy(false);
+      // Also after a failure: the batches before it are already saved.
+      if (rowsInFile > 0) router.refresh();
     }
   }
 

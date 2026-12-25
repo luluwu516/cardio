@@ -34,8 +34,10 @@ interface RawJoin {
 // instances). Users with bigger collections lose rows past that cap silently —
 // the page-level filter/sort runs client-side over whatever subset survived,
 // so missing rows just disappear from search results. Loop in 1000-row chunks,
-// ordered by `id` so each window is disjoint and stable.
+// each starting after the last `id` of the one before. Not .range(): it counts
+// rows, so deleting one meanwhile would skip another.
 const FETCH_CHUNK = 1000;
+const BEFORE_FIRST_ID = "00000000-0000-0000-0000-000000000000";
 // Select the derived columns (set_name/race/level/colors), NOT `raw` — this is
 // the landing-page query, and pulling the multi-KB `raw` blob per row was the
 // single heaviest cost here. Those columns are filled at insert time from the
@@ -48,12 +50,13 @@ export default async function CollectionPage() {
 
   const allRows: RawJoin[] = [];
   let error: { message: string } | null = null;
-  for (let from = 0; ; from += FETCH_CHUNK) {
+  for (let lastId = BEFORE_FIRST_ID; ; ) {
     const { data, error: chunkError } = await supabase
       .from("user_cards")
       .select(SELECT_COLS)
+      .gt("id", lastId)
       .order("id", { ascending: true })
-      .range(from, from + FETCH_CHUNK - 1);
+      .limit(FETCH_CHUNK);
     if (chunkError) {
       error = chunkError;
       break;
@@ -61,6 +64,7 @@ export default async function CollectionPage() {
     const chunk = (data ?? []) as unknown as RawJoin[];
     allRows.push(...chunk);
     if (chunk.length < FETCH_CHUNK) break;
+    lastId = chunk[chunk.length - 1].id;
   }
 
   // Sort client-side: PostgREST can't order the top-level rows by a column on

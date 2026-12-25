@@ -5,7 +5,14 @@ import { redirect } from "next/navigation";
 
 import { createClient } from "@/lib/supabase/server";
 import { defineAction, fail, type ActionResult } from "@/lib/actionResult";
-import { csvEscape } from "@/lib/csv";
+import {
+  BACKUP_HEADER,
+  backupLine,
+  hasCardData,
+  type BackupJoin,
+  type ImportResult,
+  type ImportRow,
+} from "@/lib/backup";
 import {
   pickMtgColors,
   pickSetName,
@@ -23,48 +30,11 @@ async function requireUser() {
   return { supabase, user };
 }
 
-// PostgREST caps each request at 1000 rows; loop in chunks ordered by id so
-// each window is disjoint (same approach as the collection page loader).
+// PostgREST caps each request at 1000 rows, so read in chunks, each starting
+// after the last id of the one before (same as the collection page loader). Not
+// .range(): it counts rows, so deleting one meanwhile would skip another.
 const FETCH_CHUNK = 1000;
-
-// Full self-contained backup of the user's collection. Carries the entire
-// cards row (including `raw`) alongside the owned variant/quantity, so a
-// restore can rebuild both `cards` and `user_cards` WITHOUT re-hitting the
-// YGOPRODeck / Scryfall APIs. The lighter, human-readable per-game export
-// (for Excel / Numbers) is built client-side from data already on the page.
-const BACKUP_HEADER = [
-  "game",
-  "external_id",
-  "name",
-  "type",
-  "frame_type",
-  "description",
-  "image_url",
-  "mana_cost",
-  "attribute",
-  "raw",
-  "variant",
-  "quantity",
-  "created_at",
-] as const;
-
-interface BackupJoin {
-  quantity: number;
-  variant: string;
-  created_at: string;
-  card: {
-    game: string;
-    external_id: string;
-    name: string;
-    type: string | null;
-    frame_type: string | null;
-    description: string | null;
-    image_url: string | null;
-    mana_cost: string | null;
-    attribute: string | null;
-    raw: unknown;
-  } | null;
-}
+const BEFORE_FIRST_ID = "00000000-0000-0000-0000-000000000000";
 
 export const exportCollectionBackup = defineAction(async (): Promise<
   ActionResult<string>
@@ -72,40 +42,22 @@ export const exportCollectionBackup = defineAction(async (): Promise<
   const { supabase, user } = await requireUser();
 
   const lines: string[] = [BACKUP_HEADER.join(",")];
-  for (let from = 0; ; from += FETCH_CHUNK) {
+  for (let lastId = BEFORE_FIRST_ID; ; ) {
     const { data, error } = await supabase
       .from("user_cards")
       .select(
-        "quantity, variant, created_at, card:cards!inner(game, external_id, name, type, frame_type, description, image_url, mana_cost, attribute, raw)",
+        "id, quantity, variant, created_at, card:cards!inner(game, external_id, name, type, frame_type, description, image_url, mana_cost, attribute, raw)",
       )
       .eq("user_id", user.id)
+      .gt("id", lastId)
       .order("id", { ascending: true })
-      .range(from, from + FETCH_CHUNK - 1);
+      .limit(FETCH_CHUNK);
     if (error) return fail(error.message);
 
-    const chunk = (data ?? []) as unknown as BackupJoin[];
-    for (const row of chunk) {
-      const c = row.card;
-      if (!c) continue;
-      lines.push(
-        [
-          c.game,
-          csvEscape(c.external_id),
-          csvEscape(c.name),
-          csvEscape(c.type),
-          csvEscape(c.frame_type),
-          csvEscape(c.description),
-          csvEscape(c.image_url),
-          csvEscape(c.mana_cost),
-          csvEscape(c.attribute),
-          csvEscape(c.raw == null ? "" : JSON.stringify(c.raw)),
-          csvEscape(row.variant),
-          row.quantity,
-          csvEscape(row.created_at),
-        ].join(","),
-      );
-    }
+    const chunk = (data ?? []) as unknown as Array<BackupJoin & { id: string }>;
+    for (const row of chunk) lines.push(backupLine(row));
     if (chunk.length < FETCH_CHUNK) break;
+    lastId = chunk[chunk.length - 1].id;
   }
 
   return { ok: true, data: lines.join("\n") };
@@ -113,38 +65,17 @@ export const exportCollectionBackup = defineAction(async (): Promise<
 
 // ─── Restore import ──────────────────────────────────────────────────────────
 
-// One parsed backup row. `raw` is the already-JSON-parsed payload (or null).
 // The client parses the CSV and sends rows in small batches to stay under the
 // server-action body limit; this action is idempotent so batches are safe.
-export interface ImportRow {
-  game: string;
-  external_id: string;
-  name: string;
-  type: string | null;
-  frame_type: string | null;
-  description: string | null;
-  image_url: string | null;
-  mana_cost: string | null;
-  attribute: string | null;
-  raw: unknown;
-  variant: string;
-  quantity: number;
-  created_at: string | null;
-}
-
-export interface ImportResult {
-  cards: number;
-  entries: number;
-  skipped: number;
-}
-
 export const importCollectionBackup = defineAction(async (
   rows: ImportRow[],
 ): Promise<ActionResult<ImportResult>> => {
   const { supabase, user } = await requireUser();
 
   // 1. Rebuild the shared `cards` cache (deduped by game+external_id) straight
-  //    from the backup — no API calls. Skip rows missing the identity keys.
+  //    from the backup — no API calls. Rows without full card data can still
+  //    restore a quantity, but only for a card that already exists.
+  const externalIds = new Set<string>();
   const cardByKey = new Map<
     string,
     {
@@ -166,9 +97,10 @@ export const importCollectionBackup = defineAction(async (
   >();
   for (const r of rows) {
     if ((r.game !== "YGO" && r.game !== "MTG") || !r.external_id) continue;
+    externalIds.add(r.external_id);
     const key = `${r.game}:${r.external_id}`;
-    if (cardByKey.has(key)) continue;
-    const raw = r.raw ?? null;
+    if (cardByKey.has(key) || !hasCardData(r)) continue;
+    const raw = r.raw;
     cardByKey.set(key, {
       game: r.game,
       external_id: r.external_id,
@@ -195,8 +127,7 @@ export const importCollectionBackup = defineAction(async (
     // existing (shared) card is never overwritten with the client's payload, so
     // one user's import can't poison another user's view of a card. Missing
     // cards are still filled in from the backup, preserving the zero-API
-    // restore. (Refreshing a card's data stays the job of applyDelta, which
-    // upserts from the authoritative API.)
+    // restore. Nothing in the app refreshes a card once it is cached.
     const { error: upsertError } = await supabase
       .from("cards")
       .upsert([...cardByKey.values()], {
@@ -204,16 +135,17 @@ export const importCollectionBackup = defineAction(async (
         ignoreDuplicates: true,
       });
     if (upsertError) return fail(upsertError.message);
+  }
 
+  if (externalIds.size > 0) {
     // Resolve ids for every card in the batch — both freshly inserted and
     // pre-existing (ignoreDuplicates doesn't return the skipped rows). Keyed by
     // game:external_id from the returned rows, so overlapping ids across games
     // stay disambiguated.
-    const externalIds = [...cardByKey.values()].map((c) => c.external_id);
     const { data, error } = await supabase
       .from("cards")
       .select("id, game, external_id")
-      .in("external_id", externalIds);
+      .in("external_id", [...externalIds]);
     if (error) return fail(error.message);
     for (const c of (data ?? []) as Array<{
       id: string;
@@ -227,7 +159,8 @@ export const importCollectionBackup = defineAction(async (
   // 2. Restore ownership. Dedupe by (card_id, variant) so a single upsert batch
   //    never touches the same conflict target twice (Postgres rejects that),
   //    keeping the last occurrence.
-  let skipped = 0;
+  let noCardData = 0;
+  let invalid = 0;
   const ucByKey = new Map<
     string,
     {
@@ -239,10 +172,20 @@ export const importCollectionBackup = defineAction(async (
     }
   >();
   for (const r of rows) {
-    const cardId = idByKey.get(`${r.game}:${r.external_id}`);
     const qty = Math.floor(Number(r.quantity));
-    if (!cardId || !r.variant || !Number.isFinite(qty) || qty <= 0) {
-      skipped += 1;
+    if (
+      (r.game !== "YGO" && r.game !== "MTG") ||
+      !r.external_id ||
+      !r.variant ||
+      !Number.isFinite(qty) ||
+      qty <= 0
+    ) {
+      invalid += 1;
+      continue;
+    }
+    const cardId = idByKey.get(`${r.game}:${r.external_id}`);
+    if (!cardId) {
+      noCardData += 1;
       continue;
     }
     ucByKey.set(`${cardId}:${r.variant}`, {
@@ -257,13 +200,23 @@ export const importCollectionBackup = defineAction(async (
   if (ucByKey.size > 0) {
     const { error } = await supabase
       .from("user_cards")
-      .upsert([...ucByKey.values()], { onConflict: "user_id,card_id,variant" });
+      .upsert([...ucByKey.values()], {
+        onConflict: "user_id,card_id,variant",
+        // A row without created_at gets today's date. By default it would be
+        // sent as null, which the database refuses, failing the whole batch.
+        defaultToNull: false,
+      });
     if (error) return fail(error.message);
   }
 
   return {
     ok: true,
-    data: { cards: cardByKey.size, entries: ucByKey.size, skipped },
+    data: {
+      cards: new Set([...ucByKey.values()].map((u) => u.card_id)).size,
+      entries: ucByKey.size,
+      noCardData,
+      invalid,
+    },
   };
 });
 

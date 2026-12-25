@@ -111,4 +111,7 @@ Confirmed in the code and not yet fixed. Remove entries as they are resolved.
 
 - `VariantPicker` doesn't disable its controls offline.
 - `fetchYgoBanlist` in `app/decks/[id]/page.tsx` has no timeout.
+- `/decks/[id]` ignores query errors, so a failed read shows a missing or empty deck.
+- During a Supabase Auth outage, searches show "Unauthorized", as if the user were signed out.
+- Opening `/login` during an outage still wipes the offline collection, and nothing tells the user when a page comes from the offline cache because of a 503.
 - Next.js hides thrown Server Action messages in production, so inline errors from client-called actions show generic text there (the real message appears only in dev). Showing the real text means returning the error instead of throwing it.

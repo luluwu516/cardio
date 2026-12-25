@@ -119,4 +119,4 @@ Confirmed in the code and not yet fixed. Remove entries as they are resolved.
 - Offline, a page opened by tapping a link can be older than the same page opened directly, because the service worker caches the two separately.
 - After signing in, if the browser's HTTP cache is lost, the offline collection shows but its buttons do nothing, because wiping the cache on `/login` also deleted the saved script files.
 - Opening `/login` during an outage still wipes the offline collection, and nothing tells the user when a page comes from the offline cache because of a 503.
-- When a read fails, the page shows the raw error text, e.g. "fetch failed", instead of a message the user can act on.
+- When a read or a write fails, the page shows the raw error text, e.g. "fetch failed", instead of a message the user can act on.

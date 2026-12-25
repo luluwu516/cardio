@@ -13,7 +13,15 @@ import { deleteDeck, renameDeck } from "../actions";
 // rebuild the page and lose the editor's unconfirmed quantities, and an error
 // thrown by a form action would replace the whole page with app/error.tsx.
 
-export function RenameDeckForm({ id, name }: { id: string; name: string }) {
+export function RenameDeckForm({
+  id,
+  name,
+  isWishlist,
+}: {
+  id: string;
+  name: string;
+  isWishlist: boolean;
+}) {
   const stored = useMemo(() => new Map([[id, name]]), [id, name]);
   const names = useDrafts(stored, (deckId, text) =>
     callAction(renameDeck, deckId, text),
@@ -34,7 +42,7 @@ export function RenameDeckForm({ id, name }: { id: string; name: string }) {
           onChange={(e) => names.type(id, e.target.value)}
           required
           maxLength={DECK_NAME_MAX}
-          placeholder="Deck name"
+          placeholder={isWishlist ? "Wishlist name" : "Deck name"}
           className="flex-1 rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-base font-medium outline-none focus:border-zinc-500 dark:border-zinc-700 dark:bg-zinc-900"
         />
         <SubmitButton
@@ -95,7 +103,7 @@ export function DeleteDeckForm({
         confirmText={`Delete the ${kind} "${name}"? This can't be undone.`}
         className="rounded-md border border-red-500/40 px-3 py-1.5 text-sm font-medium text-red-600 hover:bg-red-500/10 dark:text-red-400"
       >
-        {pending ? "Deleting…" : "Delete deck"}
+        {pending ? "Deleting…" : `Delete ${kind}`}
       </SubmitButton>
       {error ? <FormError>{error}</FormError> : null}
     </form>

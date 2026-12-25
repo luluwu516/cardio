@@ -4,7 +4,6 @@ import { createClient } from "@/lib/supabase/server";
 import { BackButton } from "@/components/BackButton";
 import { LoadError } from "@/components/LoadError";
 import { getScryfallByIds } from "@/lib/cards/scryfall";
-import { tcgPlayerSearchUrl } from "@/lib/cards/tcgplayer";
 import { getYgoByIds } from "@/lib/cards/ygoprodeck";
 import { applyAlias } from "@/lib/cards/aliases";
 import type { Game } from "@/lib/cards/types";
@@ -98,29 +97,19 @@ async function fetchYgoBanlist(): Promise<Map<string, string>> {
 function parsePrice(raw: unknown): number | null {
   if (typeof raw !== "string" || raw === "") return null;
   const n = parseFloat(raw);
-  return Number.isFinite(n) ? n : null;
+  // YGOPRODeck says "0.00" for a card it has no price for.
+  return n > 0 ? n : null;
 }
 
-function extractPriceInfo(
-  game: Game,
-  name: string,
-  raw: unknown,
-): { estPriceUsd: number | null; tcgplayerUrl: string } {
-  // Always a search URL (vs. a specific-product page) so the buylist row lets
-  // the user choose printing / condition on TCGPlayer's side. Matches the
-  // detail-page treatment.
-  const tcgplayerUrl = tcgPlayerSearchUrl(game, name);
+function estPrice(game: Game, raw: unknown): number | null {
   if (game === "MTG") {
     const r = raw as { prices?: { usd?: string | null } } | null;
-    return { estPriceUsd: parsePrice(r?.prices?.usd), tcgplayerUrl };
+    return parsePrice(r?.prices?.usd);
   }
   const r = raw as {
     card_prices?: Array<{ tcgplayer_price?: string }>;
   } | null;
-  return {
-    estPriceUsd: parsePrice(r?.card_prices?.[0]?.tcgplayer_price),
-    tcgplayerUrl,
-  };
+  return parsePrice(r?.card_prices?.[0]?.tcgplayer_price);
 }
 
 // A failed read must not look like a missing or empty deck, or like owning none
@@ -212,16 +201,11 @@ export default async function DeckEditorPage({
     // not on the buylist never read their price, so the staleness on the
     // fallback path is harmless.
     const rawForPrice = freshRawByExt.get(c.external_id) ?? c.raw;
-    // Official name drives display and the TCGPlayer search link (TCGPlayer
-    // indexes the official name). The price number comes from rawForPrice, not
-    // the name, so aliasing the name doesn't affect pricing accuracy.
-    const displayName = applyAlias(c.game, c.external_id, c.name);
-    const price = extractPriceInfo(c.game, displayName, rawForPrice);
     return {
       cardId: c.id,
       externalId: c.external_id,
       game: c.game,
-      name: displayName,
+      name: applyAlias(c.game, c.external_id, c.name),
       type: c.type,
       setName: c.set_name,
       image_url: c.image_url,
@@ -233,8 +217,7 @@ export default async function DeckEditorPage({
         c.game === "YGO" && !deck.is_wishlist
           ? ygoViolation(dc.quantity, banTcg)
           : null,
-      estPriceUsd: price.estPriceUsd,
-      tcgplayerUrl: price.tcgplayerUrl,
+      estPriceUsd: estPrice(c.game, rawForPrice),
     };
   }
 
@@ -283,7 +266,11 @@ export default async function DeckEditorPage({
             </span>
           ) : null}
         </div>
-        <RenameDeckForm id={deck.id} name={deck.name} />
+        <RenameDeckForm
+          id={deck.id}
+          name={deck.name}
+          isWishlist={deck.is_wishlist}
+        />
       </div>
 
       {wishlistsError !== null ? (

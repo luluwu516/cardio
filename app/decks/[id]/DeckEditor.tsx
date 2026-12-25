@@ -7,7 +7,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 
 import { callAction, LostReplyError } from "@/lib/actionResult";
-import { DECK_NOTE_MAX, MAY_BE_SAVED_MESSAGE } from "@/lib/cards/deck";
+import {
+  DECK_NOTE_MAX,
+  MAY_BE_SAVED_MESSAGE,
+  priceSummary,
+} from "@/lib/cards/deck";
 import type { Game } from "@/lib/cards/types";
 import { useDrafts, type Drafts } from "@/lib/useDrafts";
 import { useOnlineStatus } from "@/lib/useOnlineStatus";
@@ -40,7 +44,6 @@ export interface DeckCardDisplay {
   /** Human-readable reason this row violates a deck-building rule, or null if legal. */
   violation: string | null;
   estPriceUsd: number | null;
-  tcgplayerUrl: string | null;
 }
 
 interface BoardBounds {
@@ -52,14 +55,6 @@ const YGO_BOUNDS: { main: BoardBounds; extra: BoardBounds } = {
   main: { min: 40, max: 60 },
   extra: { min: 0, max: 15 },
 };
-
-interface MissingRow {
-  game: Game;
-  name: string;
-  needed: number;
-  estPriceUsd: number | null;
-  tcgplayerUrl: string | null;
-}
 
 export function DeckEditor({
   deckId,
@@ -87,7 +82,7 @@ export function DeckEditor({
   const [wlMenuOpen, setWlMenuOpen] = useState(false);
   const [wlError, setWlError] = useState<string | null>(null);
   // Deck search and edits both need the network; disable them offline. Viewing
-  // a cached deck stays read-only. (Export buylist is client-side — stays on.)
+  // a cached deck stays read-only.
   const online = useOnlineStatus();
 
   // Lookup so a search result can show "− N +" with the live in-deck count.
@@ -135,32 +130,19 @@ export function DeckEditor({
     };
   }, []);
 
-  const missingRows: MissingRow[] = [...mainCards, ...extraCards]
-    .map((c) => {
-      const needed = Math.max(0, c.inDeck - c.owned);
-      if (needed === 0) return null;
-      return {
-        game: c.game,
-        name: c.name,
-        needed,
-        estPriceUsd: c.estPriceUsd,
-        tcgplayerUrl: c.tcgplayerUrl,
-      };
-    })
-    .filter((x): x is MissingRow => !!x);
+  const missingRows = [...mainCards, ...extraCards]
+    .map((c) => ({
+      needed: c.inDeck - c.owned,
+      estPriceUsd: c.estPriceUsd,
+    }))
+    .filter((r) => r.needed > 0);
   const estTotal = missingRows.reduce(
     (s, r) => s + (r.estPriceUsd ?? 0) * r.needed,
     0,
   );
-  // A wishlist is entirely a buy-list, so its summary totals every card, not
-  // just the not-yet-owned portion.
-  const wishlistTotal = mainCards.reduce(
-    (s, c) => s + (c.estPriceUsd ?? 0) * c.inDeck,
-    0,
-  );
 
   async function pushBuylist(run: () => Promise<string>) {
-    if (wlBusy || edits.hasEdits) return;
+    if (wlBusy || !online || edits.hasEdits) return;
     setWlBusy(true);
     setWlError(null);
     setWlMenuOpen(false);
@@ -254,7 +236,8 @@ export function DeckEditor({
             <p className="text-sm font-medium">Shopping list</p>
             <p className="text-xs text-zinc-500">
               {mainCards.length} card{mainCards.length === 1 ? "" : "s"}
-              {wishlistTotal > 0 ? ` · ~$${wishlistTotal.toFixed(2)}` : ""}
+              {/* The whole list is to buy, so every card counts. */}
+              {mainCards.length > 0 ? ` · ${priceSummary(mainCards)}` : ""}
             </p>
             {/* Not said in Store mode itself, which is shown to shop staff. */}
             {edits.hasEdits ? (
@@ -301,7 +284,7 @@ export function DeckEditor({
               </button>
               {wlMenuOpen ? (
                 <fieldset
-                  disabled={edits.hasEdits}
+                  disabled={edits.hasEdits || !online}
                   className="absolute right-0 z-20 mt-1 w-56 min-w-0 overflow-hidden rounded-md border border-zinc-200 bg-white text-sm shadow-lg disabled:opacity-60 dark:border-zinc-700 dark:bg-zinc-900"
                 >
                   <button
@@ -352,6 +335,7 @@ export function DeckEditor({
       <DeckSearch
         search={search}
         deckGame={deckGame}
+        isWishlist={isWishlist}
         edits={edits}
         onConfirm={confirm}
         online={online}
@@ -419,6 +403,7 @@ function BoardSection({
   bounds: BoardBounds | null;
   emptyHint?: string;
 }) {
+  const kind = isWishlist ? "wishlist" : "deck";
   const totalCards = cards.reduce((s, c) => s + c.inDeck, 0);
   const missingOf = (c: DeckCardDisplay) =>
     isWishlist ? 0 : Math.max(0, c.inDeck - c.owned);
@@ -518,7 +503,7 @@ function BoardSection({
                       <button
                         onClick={() => edits.adjust(dc.externalId, dc.name, -1)}
                         disabled={isCommitting || displayQty === 0 || !online}
-                        aria-label="Decrease"
+                        aria-label={`Remove one from ${kind}`}
                         className="h-8 w-8 rounded-md border border-zinc-300 text-sm hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-zinc-700 dark:hover:bg-zinc-800"
                       >
                         −
@@ -534,7 +519,7 @@ function BoardSection({
                       <button
                         onClick={() => edits.adjust(dc.externalId, dc.name, +1)}
                         disabled={isCommitting || !online}
-                        aria-label="Increase"
+                        aria-label={`Add one to ${kind}`}
                         className="h-8 w-8 rounded-md border border-zinc-300 text-sm hover:bg-zinc-100 disabled:opacity-60 dark:border-zinc-700 dark:hover:bg-zinc-800"
                       >
                         +

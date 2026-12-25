@@ -1,8 +1,9 @@
 "use client";
 
 import Image from "next/image";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 
+import { priceSummary } from "@/lib/cards/deck";
 import type { DeckCardDisplay } from "./DeckEditor";
 
 // Read-only "at the store" view of a wishlist: big images + names + wanted
@@ -53,7 +54,10 @@ export function WishlistStoreView({
     let released = false;
     const request = async () => {
       try {
-        lock = await navigator.wakeLock?.request("screen");
+        const granted = await navigator.wakeLock?.request("screen");
+        // Store mode was closed while the request was pending.
+        if (released) await granted?.release();
+        else lock = granted ?? null;
       } catch {
         // permission denied / not supported
       }
@@ -71,15 +75,7 @@ export function WishlistStoreView({
   }, []);
 
   const doneCount = cards.filter((c) => acquired[c.cardId]).length;
-  const remainingTotal = useMemo(
-    () =>
-      cards.reduce(
-        (sum, c) =>
-          acquired[c.cardId] ? sum : sum + (c.estPriceUsd ?? 0) * c.inDeck,
-        0,
-      ),
-    [cards, acquired],
-  );
+  const remaining = cards.filter((c) => !acquired[c.cardId]);
 
   return (
     // Bottom padding clears both the sticky total bar and the app's tab bar so
@@ -177,12 +173,12 @@ export function WishlistStoreView({
       {/* Sticky progress + remaining spend. Sits above the app's bottom tab bar
           (≈ tab height + the iOS home-indicator inset) so the two never overlap. */}
       <div className="fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-10 mx-auto max-w-3xl px-4">
-        <div className="flex items-center justify-between rounded-lg border border-zinc-200 bg-white/95 px-4 py-2 shadow-lg backdrop-blur dark:border-zinc-700 dark:bg-zinc-900/95">
-          <span className="text-sm font-medium">
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-zinc-200 bg-white/95 px-4 py-2 shadow-lg backdrop-blur dark:border-zinc-700 dark:bg-zinc-900/95">
+          <span className="shrink-0 text-sm font-medium">
             {doneCount}/{cards.length} bought
           </span>
-          <span className="text-sm text-zinc-600 dark:text-zinc-300">
-            ~${remainingTotal.toFixed(2)} left
+          <span className="text-right text-sm text-zinc-600 dark:text-zinc-300">
+            {priceSummary(remaining, " left")}
           </span>
         </div>
       </div>

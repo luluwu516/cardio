@@ -105,17 +105,20 @@ export function useDeckSearch(deckGame: Game, initialMode: Mode) {
 export function DeckSearch({
   search,
   deckGame,
+  isWishlist,
   edits,
   onConfirm,
   online,
 }: {
   search: ReturnType<typeof useDeckSearch>;
   deckGame: Game;
+  isWishlist: boolean;
   /** Shared with the board rows, so both change the same edit. */
   edits: ReturnType<typeof useQuantityEdits>;
   onConfirm: (externalId: string) => void;
   online: boolean;
 }) {
+  const kind = isWishlist ? "wishlist" : "deck";
   const searchPlaceholder =
     deckGame === "YGO"
       ? "Search YGO (e.g. Blue-Eyes White Dragon)"
@@ -150,7 +153,7 @@ export function DeckSearch({
 
       {!online ? (
         <p className="mb-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
-          Offline — deck search and editing are disabled.
+          Offline — {kind} search and editing are disabled.
         </p>
       ) : null}
       <div className="mb-2 inline-flex rounded-md border border-zinc-300 p-0.5 dark:border-zinc-700">
@@ -248,7 +251,7 @@ export function DeckSearch({
                       {alreadyInDeck ? (
                         <span className="text-emerald-700 dark:text-emerald-300">
                           {" "}
-                          · in deck {displayQty}
+                          · {isWishlist ? "on wishlist" : "in deck"} {displayQty}
                         </span>
                       ) : null}
                     </p>
@@ -257,7 +260,7 @@ export function DeckSearch({
                     <button
                       onClick={() => edits.adjust(key, hit.name, -1)}
                       disabled={isCommitting || displayQty === 0 || !online}
-                      aria-label="Remove one from deck"
+                      aria-label={`Remove one from ${kind}`}
                       className="h-8 w-8 rounded-md border border-zinc-300 text-sm hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-zinc-700 dark:hover:bg-zinc-800"
                     >
                       −
@@ -275,7 +278,7 @@ export function DeckSearch({
                     <button
                       onClick={() => edits.adjust(key, hit.name, +1)}
                       disabled={isCommitting || !online}
-                      aria-label="Add to deck"
+                      aria-label={`Add one to ${kind}`}
                       className="h-8 w-8 rounded-md border border-zinc-300 text-sm hover:bg-zinc-100 disabled:opacity-60 dark:border-zinc-700 dark:hover:bg-zinc-800"
                     >
                       +

@@ -3,6 +3,7 @@ import { Suspense } from "react";
 
 import { createClient } from "@/lib/supabase/server";
 import { applyAlias } from "@/lib/cards/aliases";
+import { LoadError } from "@/components/LoadError";
 import { CollectionHeading } from "./CollectionHeading";
 import { CollectionList } from "./CollectionList";
 import type { CollectionRow } from "./types";
@@ -103,13 +104,7 @@ export default async function CollectionPage() {
       </div>
 
       {error ? (
-        // data-offline-skip: public/sw.js won't cache a page containing it.
-        <p
-          data-offline-skip
-          className="mb-3 rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-700 dark:text-red-300"
-        >
-          {error.message}
-        </p>
+        <LoadError>{error.message}</LoadError>
       ) : rows.length === 0 ? (
         <div className="rounded-lg border border-dashed border-zinc-300 p-6 text-center text-sm text-zinc-500 dark:border-zinc-700">
           <p>No cards yet.</p>

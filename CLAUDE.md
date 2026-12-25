@@ -96,7 +96,7 @@ There is no Supabase CLI or migration runner. `schema.sql` is the source of trut
 
 ## Service worker
 
-Registered in production builds only; test it with `next build && next start` or a deployment. Pages and RSC payloads are network-first and fall back to the cache offline or on a 503, `/_next/static` is cache-first, and `/api`, `/auth` and non-GET requests are never cached. A page that shows a failed query must put `data-offline-skip` on the message, or the error replaces the user's offline copy. Bump `CACHE` only when the format of the cached content changes, since a new name deletes the offline collection on users' devices. Keep the `cardio-offline` prefix: `ClearOfflineCache` uses it to wipe cached private pages on `/login`.
+Registered in production builds only; test it with `next build && next start` or a deployment. Pages and RSC payloads are network-first and fall back to the cache offline or on a 503, `/_next/static` is cache-first, and `/api`, `/auth` and non-GET requests are never cached. A page whose query failed must show the message with `components/LoadError.tsx`, whose `data-offline-skip` attribute keeps it out of the cache, or the error replaces the user's offline copy. Bump `CACHE` only when the format of the cached content changes, since a new name deletes the offline collection on users' devices. Keep the `cardio-offline` prefix: `ClearOfflineCache` uses it to wipe cached private pages on `/login`.
 
 ## Code style
 
@@ -111,7 +111,7 @@ Confirmed in the code and not yet fixed. Remove entries as they are resolved.
 
 - `VariantPicker` doesn't disable its controls offline.
 - `fetchYgoBanlist` in `app/decks/[id]/page.tsx` has no timeout.
-- `/decks/[id]` ignores query errors, so a failed read shows a missing or empty deck.
 - During a Supabase Auth outage, searches show "Unauthorized", as if the user were signed out.
+- Offline, a page opened by tapping a link can be older than the same page opened directly, because the service worker caches the two separately.
 - Opening `/login` during an outage still wipes the offline collection, and nothing tells the user when a page comes from the offline cache because of a 503.
 - Next.js hides thrown Server Action messages in production, so inline errors from client-called actions show generic text there (the real message appears only in dev). Showing the real text means returning the error instead of throwing it.

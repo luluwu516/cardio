@@ -1,4 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
+import { LoadError } from "@/components/LoadError";
 import { createDeck } from "./actions";
 import { DecksList, type DeckListRow } from "./DecksList";
 
@@ -14,9 +15,8 @@ export default async function DecksPage({
     .order("updated_at", { ascending: false });
 
   const decks = (data ?? []) as DeckListRow[];
-  // Either a failed list read or a create-deck action that redirected here.
+  // Set by a create-deck action that failed and redirected here.
   const { error: actionError } = await searchParams;
-  const errorMsg = error?.message ?? actionError ?? null;
 
   return (
     <main className="mx-auto w-full max-w-3xl px-4 pb-24 pt-6">
@@ -77,18 +77,15 @@ export default async function DecksPage({
         </div>
       </form>
 
-      {errorMsg ? (
-        // data-offline-skip: public/sw.js won't cache a page containing it. Only
-        // for a failed read; after a failed create the list itself is fine.
-        <p
-          {...(error ? { "data-offline-skip": true } : {})}
-          className="mb-3 rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-700 dark:text-red-300"
-        >
-          {errorMsg}
+      {actionError ? (
+        <p className="mb-3 rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-700 dark:text-red-300">
+          {actionError}
         </p>
       ) : null}
 
-      {decks.length === 0 ? (
+      {error ? (
+        <LoadError>{error.message}</LoadError>
+      ) : decks.length === 0 ? (
         <p className="rounded-lg border border-dashed border-zinc-300 p-6 text-center text-sm text-zinc-500 dark:border-zinc-700">
           No decks yet — create your first deck above.
         </p>

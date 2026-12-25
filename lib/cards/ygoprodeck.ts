@@ -205,6 +205,7 @@ export async function searchYgo(
   return cards.slice(0, limit);
 }
 
+/** Null when no such card exists; throws when YGOPRODeck itself fails. */
 export async function getYgoById(
   passcode: string | number,
 ): Promise<YgoCard | null> {

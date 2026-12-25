@@ -79,7 +79,9 @@ export async function fetchCardRow(
   externalId: string,
 ): Promise<CardRow> {
   if (game === "MTG") {
-    return mtgRow(await getScryfallById(externalId));
+    const c = await getScryfallById(externalId);
+    if (!c) throw new Error("MTG card not found");
+    return mtgRow(c);
   }
   const c = await getYgoById(externalId);
   if (!c) throw new Error("YGO card not found");

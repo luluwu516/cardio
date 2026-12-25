@@ -140,13 +140,17 @@ export async function searchScryfall(
   return data.data ?? [];
 }
 
-export async function getScryfallById(id: string): Promise<ScryfallCard> {
+/** Null when no such card exists; throws when Scryfall itself fails. */
+export async function getScryfallById(
+  id: string,
+): Promise<ScryfallCard | null> {
   const url = `${BASE}/cards/${encodeURIComponent(id)}`;
   const res = await fetch(url, {
     headers,
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     next: { revalidate: 3600 },
   });
+  if (res.status === 404) return null;
   if (!res.ok) throw new Error(`Scryfall fetch ${res.status}`);
   return (await res.json()) as ScryfallCard;
 }

@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 
 import { createClient } from "@/lib/supabase/server";
 import { BackButton } from "@/components/BackButton";
+import { LoadError } from "@/components/LoadError";
 import { getScryfallById } from "@/lib/cards/scryfall";
 import { tcgPlayerSearchUrl } from "@/lib/cards/tcgplayer";
 import { getYgoById } from "@/lib/cards/ygoprodeck";
@@ -128,6 +129,19 @@ function extractPriceInfo(
   };
 }
 
+// A failed read must not look like a missing or empty deck, or like owning none
+// of its cards.
+function DeckLoadError({ message }: { message: string }) {
+  return (
+    <main className="mx-auto w-full max-w-3xl px-4 pb-24 pt-6">
+      <div className="mb-4">
+        <BackButton fallback="/decks" />
+      </div>
+      <LoadError>{message}</LoadError>
+    </main>
+  );
+}
+
 export default async function DeckEditorPage({
   params,
   searchParams,
@@ -140,17 +154,21 @@ export default async function DeckEditorPage({
   const supabase = await createClient();
 
   // Round-trip 1: just the deck row — everything else fans out from its id/game.
-  const { data: deckRow } = await supabase
+  const { data: deckRow, error: deckError } = await supabase
     .from("decks")
     .select("id, name, game, format, is_wishlist, created_at, updated_at")
     .eq("id", id)
     .maybeSingle();
+  // 22P02: the id in the URL isn't a UUID, so no such deck can exist.
+  if (deckError && deckError.code !== "22P02") {
+    return <DeckLoadError message={deckError.message} />;
+  }
   if (!deckRow) notFound();
   const deck = deckRow as Deck;
 
   // Round-trip 2: deck contents and the banlist are independent; YGO banlist
   // is a remote fetch (cached 24h) so don't block on it for MTG decks.
-  const [{ data: rawDeckCards }, ygoBanlist] = await Promise.all([
+  const [{ data: rawDeckCards, error: cardsError }, ygoBanlist] = await Promise.all([
     supabase
       .from("deck_cards")
       .select(
@@ -163,6 +181,7 @@ export default async function DeckEditorPage({
       ? fetchYgoBanlist()
       : Promise.resolve(new Map<string, string>()),
   ]);
+  if (cardsError) return <DeckLoadError message={cardsError.message} />;
   const deckCards = (rawDeckCards ?? []) as unknown as JoinedDeckCard[];
 
   // Round-trip 3: owned counts — depends on the card ids we just discovered.
@@ -171,10 +190,11 @@ export default async function DeckEditorPage({
     .filter((x): x is string => !!x);
   const ownedByCard = new Map<string, number>();
   if (cardIds.length > 0) {
-    const { data: owned } = await supabase
+    const { data: owned, error: ownedError } = await supabase
       .from("user_cards")
       .select("card_id, quantity")
       .in("card_id", cardIds);
+    if (ownedError) return <DeckLoadError message={ownedError.message} />;
     for (const row of owned ?? []) {
       ownedByCard.set(
         row.card_id,
@@ -207,7 +227,7 @@ export default async function DeckEditorPage({
         try {
           if (c.game === "MTG") {
             const fresh = await getScryfallById(c.external_id);
-            return { ext: c.external_id, raw: fresh as unknown };
+            return fresh ? { ext: c.external_id, raw: fresh as unknown } : null;
           }
           const fresh = await getYgoById(c.external_id);
           return fresh ? { ext: c.external_id, raw: fresh as unknown } : null;
@@ -270,13 +290,15 @@ export default async function DeckEditorPage({
   // For a normal deck, offer to push its buylist into an existing wishlist of
   // the same game. (Wishlists themselves don't show that action.)
   let wishlists: Array<{ id: string; name: string }> = [];
+  let wishlistsError: string | null = null;
   if (!deck.is_wishlist) {
-    const { data: wl } = await supabase
+    const { data: wl, error: wlError } = await supabase
       .from("decks")
       .select("id, name")
       .eq("is_wishlist", true)
       .eq("game", deck.game)
       .order("updated_at", { ascending: false });
+    wishlistsError = wlError?.message ?? null;
     wishlists = (wl ?? []) as Array<{ id: string; name: string }>;
   }
 
@@ -320,6 +342,10 @@ export default async function DeckEditorPage({
           </p>
         ) : null}
       </div>
+
+      {wishlistsError !== null ? (
+        <LoadError>Couldn&apos;t load your wishlists: {wishlistsError}</LoadError>
+      ) : null}
 
       <DeckEditor
         deckId={deck.id}

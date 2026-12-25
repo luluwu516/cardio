@@ -26,6 +26,8 @@
 --   * 2026-12-24 cards-revoke-update: revoked UPDATE on cards from
 --     authenticated. The 2026-07-14 change only stopped granting it, so
 --     databases created before then still had the privilege (RLS blocked its use).
+--   * 2026-12-25 add-to-wishlist: added the add_to_wishlist function, so adding
+--     a deck's missing cards to a wishlist can't lose another device's change.
 -- For future changes to an existing DB, see supabase/migrations/README.md.
 
 -- ============================================================
@@ -207,6 +209,26 @@ create policy "own deck_cards" on public.deck_cards
   for all
   using (exists (select 1 from public.decks d where d.id = deck_id and d.user_id = auth.uid()))
   with check (exists (select 1 from public.decks d where d.id = deck_id and d.user_id = auth.uid()));
+
+-- ============================================================
+-- Add cards to a wishlist
+-- ============================================================
+
+-- Adds to the quantities already there, in one statement: reading them first and
+-- writing the sum back loses a change made in between, and a failure partway
+-- would make a retry add some cards twice. `p_cards` is [{card_id, needed}], each
+-- card once. Runs as the caller, so RLS still limits it to the user's own decks.
+create or replace function public.add_to_wishlist(p_deck uuid, p_cards jsonb)
+returns void language sql security invoker set search_path = '' as $$
+  insert into public.deck_cards as dc (deck_id, card_id, quantity)
+  select p_deck, card_id, needed
+  from jsonb_to_recordset(p_cards) as x(card_id uuid, needed int)
+  on conflict (deck_id, card_id, board)
+  do update set quantity = dc.quantity + excluded.quantity;
+$$;
+-- Functions can be called by everyone unless that is revoked.
+revoke execute on function public.add_to_wishlist(uuid, jsonb) from public, anon;
+grant execute on function public.add_to_wishlist(uuid, jsonb) to authenticated;
 
 -- ============================================================
 -- Auto-update updated_at on decks

@@ -4,11 +4,15 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 
 import { callAction, LostReplyError } from "@/lib/actionResult";
-import { DECK_NOTE_MAX, MAY_BE_SAVED_MESSAGE } from "@/lib/cards/deck";
-import type { Game, SearchHit } from "@/lib/cards/types";
-import { SearchInput } from "@/components/SearchInput";
+import {
+  DECK_NOTE_MAX,
+  MAY_BE_SAVED_MESSAGE,
+  priceSummary,
+} from "@/lib/cards/deck";
+import type { Game } from "@/lib/cards/types";
 import { useDrafts, type Drafts } from "@/lib/useDrafts";
 import { useOnlineStatus } from "@/lib/useOnlineStatus";
 import { useQuantityEdits } from "@/lib/useQuantityEdits";
@@ -19,6 +23,7 @@ import {
   createWishlistFromDeck,
   setWishlistNote,
 } from "../actions";
+import { DeckSearch, useDeckSearch } from "./DeckSearch";
 import { WishlistStoreView } from "./WishlistStoreView";
 
 export interface DeckCardDisplay {
@@ -39,7 +44,6 @@ export interface DeckCardDisplay {
   /** Human-readable reason this row violates a deck-building rule, or null if legal. */
   violation: string | null;
   estPriceUsd: number | null;
-  tcgplayerUrl: string | null;
 }
 
 interface BoardBounds {
@@ -51,16 +55,6 @@ const YGO_BOUNDS: { main: BoardBounds; extra: BoardBounds } = {
   main: { min: 40, max: 60 },
   extra: { min: 0, max: 15 },
 };
-
-type Mode = "owned" | "all";
-
-interface MissingRow {
-  game: Game;
-  name: string;
-  needed: number;
-  estPriceUsd: number | null;
-  tcgplayerUrl: string | null;
-}
 
 export function DeckEditor({
   deckId,
@@ -78,39 +72,18 @@ export function DeckEditor({
   extraCards: DeckCardDisplay[];
 }) {
   const router = useRouter();
-  // Draft (live input) vs committed (drives the fetch) — same model as the
-  // /search page. Both modes wait for an explicit submit so a single Enter /
-  // Search press always produces one request; nothing races as the user types.
-  const [query, setQuery] = useState("");
-  const [committedQuery, setCommittedQuery] = useState("");
+  // Kept here, not in DeckSearch, because Store mode removes that, and because
+  // the list of hidden edits needs to know which cards the search shows.
   // Wishlists default to searching all cards — you're looking for things you
   // *don't* own yet, so "From collection" would be the wrong starting point.
-  const [mode, setMode] = useState<Mode>(isWishlist ? "all" : "owned");
+  const search = useDeckSearch(deckGame, isWishlist ? "all" : "owned");
   const [storeMode, setStoreMode] = useState(false);
   const [wlBusy, setWlBusy] = useState(false);
   const [wlMenuOpen, setWlMenuOpen] = useState(false);
-  const [results, setResults] = useState<SearchHit[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [wlError, setWlError] = useState<string | null>(null);
   // Deck search and edits both need the network; disable them offline. Viewing
-  // a cached deck stays read-only. (Export buylist is client-side — stays on.)
+  // a cached deck stays read-only.
   const online = useOnlineStatus();
-
-  // Clearing the input shouldn't keep showing the prior search's results.
-  // Mask the committed query whenever the live input is empty rather than
-  // writing back to state from an effect (which lint flags as cascading
-  // renders). Old results stay in `results` until a new fetch replaces them;
-  // `display` below already hides them when isValid is false.
-  const effectiveCommitted = query.length === 0 ? "" : committedQuery;
-  const trimmed = effectiveCommitted.trim();
-  const isValid = trimmed.length >= 2;
-  const canSubmit = query.trim().length >= 2;
-  const display = isValid ? results : [];
-
-  const searchPlaceholder =
-    deckGame === "YGO"
-      ? "Search YGO (e.g. Blue-Eyes White Dragon)"
-      : "Search MTG (e.g. Black Lotus)";
 
   // Lookup so a search result can show "− N +" with the live in-deck count.
   // Same map keyed by externalId works for both boards because a card never
@@ -142,94 +115,47 @@ export function DeckEditor({
   useEffect(() => {
     saveNotes.current = notes.saveAll;
   });
-  useEffect(() => () => saveNotes.current(), []);
+  useEffect(() => {
+    // The only warning before the app is closed or the page is left for good.
+    function onHide() {
+      if (document.visibilityState !== "hidden" || !navigator.onLine) return;
+      // Mark the drafts as sent right away, so a blur or unmount that follows
+      // doesn't send them again.
+      flushSync(() => saveNotes.current());
+    }
+    document.addEventListener("visibilitychange", onHide);
+    return () => {
+      document.removeEventListener("visibilitychange", onHide);
+      saveNotes.current();
+    };
+  }, []);
 
-  const missingRows: MissingRow[] = [...mainCards, ...extraCards]
-    .map((c) => {
-      const needed = Math.max(0, c.inDeck - c.owned);
-      if (needed === 0) return null;
-      return {
-        game: c.game,
-        name: c.name,
-        needed,
-        estPriceUsd: c.estPriceUsd,
-        tcgplayerUrl: c.tcgplayerUrl,
-      };
-    })
-    .filter((x): x is MissingRow => !!x);
+  const missingRows = [...mainCards, ...extraCards]
+    .map((c) => ({
+      needed: c.inDeck - c.owned,
+      estPriceUsd: c.estPriceUsd,
+    }))
+    .filter((r) => r.needed > 0);
   const estTotal = missingRows.reduce(
     (s, r) => s + (r.estPriceUsd ?? 0) * r.needed,
     0,
   );
-  // A wishlist is entirely a buy-list, so its summary totals every card, not
-  // just the not-yet-owned portion.
-  const wishlistTotal = mainCards.reduce(
-    (s, c) => s + (c.estPriceUsd ?? 0) * c.inDeck,
-    0,
-  );
 
   async function pushBuylist(run: () => Promise<string>) {
-    if (wlBusy || edits.hasEdits) return;
+    if (wlBusy || !online || edits.hasEdits) return;
     setWlBusy(true);
-    setError(null);
+    setWlError(null);
     setWlMenuOpen(false);
     try {
       const targetId = await run();
       router.push(`/decks/${targetId}`);
     } catch (e) {
-      setError(
+      setWlError(
         e instanceof LostReplyError ? MAY_BE_SAVED_MESSAGE : (e as Error).message,
       );
     } finally {
       setWlBusy(false);
     }
-  }
-
-  useEffect(() => {
-    if (!isValid) return;
-    const ctrl = new AbortController();
-    (async () => {
-      setLoading(true);
-      setError(null);
-      try {
-        const url =
-          mode === "owned"
-            ? `/api/collection/search?game=${deckGame}&q=${encodeURIComponent(trimmed)}`
-            : `/api/search/${deckGame}?q=${encodeURIComponent(trimmed)}`;
-        const res = await fetch(url, { signal: ctrl.signal });
-        const data = (await res.json()) as
-          | { results: SearchHit[] }
-          | { error: string };
-        if ("error" in data) {
-          setError(data.error);
-          setResults([]);
-        } else {
-          setResults(data.results);
-        }
-      } catch (e) {
-        if ((e as Error).name !== "AbortError") {
-          setError((e as Error).message);
-        }
-      } finally {
-        setLoading(false);
-      }
-    })();
-    return () => ctrl.abort();
-  }, [trimmed, mode, deckGame, isValid]);
-
-  function submitSearch() {
-    if (!canSubmit || !online) return;
-    setCommittedQuery(query);
-  }
-
-  function handleModeChange(next: Mode) {
-    if (next === mode) return;
-    setMode(next);
-    // Clear committed so the previous mode's results don't linger; the user
-    // explicitly re-presses Search to query the new mode.
-    setCommittedQuery("");
-    setResults([]);
-    setError(null);
   }
 
   function confirm(externalId: string) {
@@ -252,7 +178,7 @@ export function DeckEditor({
 
   const shownIds = new Set([
     ...inDeckByExt.keys(),
-    ...display.map((hit) => hit.external_id),
+    ...search.hits.map((hit) => hit.external_id),
   ]);
   const hiddenEdits = edits.hiddenEdits((id) => shownIds.has(id));
   // Their errors are shown in the list of hidden edits.
@@ -310,7 +236,8 @@ export function DeckEditor({
             <p className="text-sm font-medium">Shopping list</p>
             <p className="text-xs text-zinc-500">
               {mainCards.length} card{mainCards.length === 1 ? "" : "s"}
-              {wishlistTotal > 0 ? ` · ~$${wishlistTotal.toFixed(2)}` : ""}
+              {/* The whole list is to buy, so every card counts. */}
+              {mainCards.length > 0 ? ` · ${priceSummary(mainCards)}` : ""}
             </p>
             {/* Not said in Store mode itself, which is shown to shop staff. */}
             {edits.hasEdits ? (
@@ -357,7 +284,7 @@ export function DeckEditor({
               </button>
               {wlMenuOpen ? (
                 <fieldset
-                  disabled={edits.hasEdits}
+                  disabled={edits.hasEdits || !online}
                   className="absolute right-0 z-20 mt-1 w-56 min-w-0 overflow-hidden rounded-md border border-zinc-200 bg-white text-sm shadow-lg disabled:opacity-60 dark:border-zinc-700 dark:bg-zinc-900"
                 >
                   <button
@@ -394,180 +321,25 @@ export function DeckEditor({
               ) : null}
             </div>
           </div>
+          {wlError ? (
+            <p
+              role="alert"
+              className="mt-2 text-xs text-red-600 dark:text-red-400"
+            >
+              {wlError}
+            </p>
+          ) : null}
         </div>
       ) : null}
 
-      <section className="mb-5">
-        <div className="mb-2 flex items-stretch gap-2">
-          <SearchInput
-            value={query}
-            onChange={setQuery}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") submitSearch();
-            }}
-            placeholder={searchPlaceholder}
-            className="flex-1"
-          />
-          <button
-            type="button"
-            onClick={submitSearch}
-            disabled={!canSubmit || !online}
-            title={online ? undefined : "Search is unavailable offline"}
-            className="shrink-0 rounded-md bg-zinc-900 px-4 text-sm font-medium text-white hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-white dark:text-black dark:hover:bg-zinc-200"
-          >
-            Search
-          </button>
-        </div>
-
-        {!online ? (
-          <p className="mb-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
-            Offline — deck search and editing are disabled.
-          </p>
-        ) : null}
-        <div className="mb-2 inline-flex rounded-md border border-zinc-300 p-0.5 dark:border-zinc-700">
-          {(["owned", "all"] as Mode[]).map((m) => (
-            <button
-              key={m}
-              onClick={() => handleModeChange(m)}
-              className={
-                "rounded px-3 py-1 text-xs font-medium transition-colors " +
-                (mode === m
-                  ? "bg-zinc-900 text-white dark:bg-white dark:text-black"
-                  : "text-zinc-700 dark:text-zinc-300")
-              }
-            >
-              {m === "owned" ? "From collection" : "All cards"}
-            </button>
-          ))}
-        </div>
-
-        {error ? (
-          <p className="mb-2 rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-700 dark:text-red-300">
-            {error}
-          </p>
-        ) : null}
-
-        {loading ? (
-          <p className="text-sm text-zinc-500">Searching…</p>
-        ) : isValid && display.length === 0 ? (
-          mode === "owned" ? (
-            <p className="text-sm text-zinc-500">
-              No matches in your collection.{" "}
-              <button
-                onClick={() => setMode("all")}
-                className="underline hover:text-zinc-900 dark:hover:text-zinc-100"
-              >
-                Search outside collection?
-              </button>
-            </p>
-          ) : (
-            <p className="text-sm text-zinc-500">No results.</p>
-          )
-        ) : null}
-
-        <ul className="space-y-2">
-          {display.map((hit) => {
-            const key = hit.external_id;
-            const {
-              quantity: displayQty,
-              dirty,
-              saving: isCommitting,
-              error: saveError,
-            } = edits.view(key);
-            const alreadyInDeck = displayQty > 0;
-            return (
-              <li
-                key={`${hit.game}:${key}`}
-                className={
-                  "flex flex-col gap-1 rounded-lg border p-2 " +
-                  (alreadyInDeck
-                    ? "border-emerald-500/40 bg-emerald-500/5 dark:border-emerald-400/40 dark:bg-emerald-400/5"
-                    : "border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900")
-                }
-              >
-                {/* Stacked layout (matches CollectionItem): on mobile the name +
-                    detail line take the full width and the controls drop to
-                    their own line below, so long card names stay readable. */}
-                <div className="flex gap-3">
-                  <Link
-                    href={`/cards/${hit.game}/${encodeURIComponent(hit.external_id)}`}
-                    aria-label={hit.name}
-                    className="relative h-16 w-12 shrink-0 overflow-hidden rounded bg-zinc-100 dark:bg-zinc-800"
-                  >
-                    {hit.image_url ? (
-                      <Image
-                        src={hit.image_url}
-                        alt={hit.name}
-                        fill
-                        sizes="48px"
-                        className="object-cover"
-                      />
-                    ) : null}
-                  </Link>
-                  <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
-                    <Link
-                      href={`/cards/${hit.game}/${encodeURIComponent(hit.external_id)}`}
-                      className="block min-w-0 flex-1"
-                    >
-                      <p className="truncate text-sm font-medium">{hit.name}</p>
-                      <p className="truncate text-xs text-zinc-500">
-                        {hit.type || "—"}
-                        {hit.owned > 0 ? ` · owned ${hit.owned}` : ""}
-                        {alreadyInDeck ? (
-                          <span className="text-emerald-700 dark:text-emerald-300">
-                            {" "}
-                            · in deck {displayQty}
-                          </span>
-                        ) : null}
-                      </p>
-                    </Link>
-                    <div className="flex shrink-0 items-center gap-1 self-end sm:self-auto">
-                      <button
-                        onClick={() => edits.adjust(key, hit.name, -1)}
-                        disabled={isCommitting || displayQty === 0 || !online}
-                        aria-label="Remove one from deck"
-                        className="h-8 w-8 rounded-md border border-zinc-300 text-sm hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-zinc-700 dark:hover:bg-zinc-800"
-                      >
-                        −
-                      </button>
-                      <span
-                        className={
-                          "w-6 text-center text-sm font-medium tabular-nums " +
-                          (displayQty > 0
-                            ? "text-zinc-900 dark:text-zinc-100"
-                            : "text-zinc-500")
-                        }
-                      >
-                        {displayQty}
-                      </span>
-                      <button
-                        onClick={() => edits.adjust(key, hit.name, +1)}
-                        disabled={isCommitting || !online}
-                        aria-label="Add to deck"
-                        className="h-8 w-8 rounded-md border border-zinc-300 text-sm hover:bg-zinc-100 disabled:opacity-60 dark:border-zinc-700 dark:hover:bg-zinc-800"
-                      >
-                        +
-                      </button>
-                      <button
-                        onClick={() => confirm(key)}
-                        disabled={!dirty || isCommitting || !online}
-                        className="ml-1 h-8 rounded-md bg-zinc-900 px-3 text-xs font-medium text-white hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-white dark:text-black dark:hover:bg-zinc-200"
-                      >
-                        {isCommitting ? "Saving…" : "Confirm"}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-                {saveError ? (
-                  <p className="text-xs text-red-600 dark:text-red-400">
-                    {saveError}
-                  </p>
-                ) : null}
-              </li>
-            );
-          })}
-        </ul>
-      </section>
+      <DeckSearch
+        search={search}
+        deckGame={deckGame}
+        isWishlist={isWishlist}
+        edits={edits}
+        onConfirm={confirm}
+        online={online}
+      />
 
       {isWishlist ? (
         <BoardSection
@@ -631,6 +403,7 @@ function BoardSection({
   bounds: BoardBounds | null;
   emptyHint?: string;
 }) {
+  const kind = isWishlist ? "wishlist" : "deck";
   const totalCards = cards.reduce((s, c) => s + c.inDeck, 0);
   const missingOf = (c: DeckCardDisplay) =>
     isWishlist ? 0 : Math.max(0, c.inDeck - c.owned);
@@ -730,7 +503,7 @@ function BoardSection({
                       <button
                         onClick={() => edits.adjust(dc.externalId, dc.name, -1)}
                         disabled={isCommitting || displayQty === 0 || !online}
-                        aria-label="Decrease"
+                        aria-label={`Remove one from ${kind}`}
                         className="h-8 w-8 rounded-md border border-zinc-300 text-sm hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-zinc-700 dark:hover:bg-zinc-800"
                       >
                         −
@@ -746,7 +519,7 @@ function BoardSection({
                       <button
                         onClick={() => edits.adjust(dc.externalId, dc.name, +1)}
                         disabled={isCommitting || !online}
-                        aria-label="Increase"
+                        aria-label={`Add one to ${kind}`}
                         className="h-8 w-8 rounded-md border border-zinc-300 text-sm hover:bg-zinc-100 disabled:opacity-60 dark:border-zinc-700 dark:hover:bg-zinc-800"
                       >
                         +

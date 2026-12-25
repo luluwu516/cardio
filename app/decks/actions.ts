@@ -8,6 +8,7 @@ import { defineAction, fail, type ActionResult } from "@/lib/actionResult";
 import { fetchCardRow } from "@/lib/cards/upsert";
 import {
   boardForCard,
+  buylistName,
   computeMissingCards,
   DECK_NAME_MAX,
   DECK_NOTE_MAX,
@@ -308,7 +309,7 @@ export const createWishlistFromDeck = defineAction(async (
     .from("decks")
     .insert({
       user_id: user.id,
-      name: `${src.name} — buylist`,
+      name: buylistName(src.name),
       game: src.game,
       is_wishlist: true,
     })

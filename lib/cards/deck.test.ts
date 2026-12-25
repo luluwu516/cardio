@@ -1,6 +1,16 @@
 import { describe, it, expect } from "vitest";
 
-import { boardForCard, computeMissingCards, limitText } from "./deck";
+import {
+  boardForCard,
+  buylistName,
+  computeMissingCards,
+  DECK_NAME_MAX,
+  deckListUrl,
+  limitText,
+  parseKindParam,
+  priceSummary,
+} from "./deck";
+import { parseGameParam } from "./types";
 
 describe("boardForCard", () => {
   it("sends every MTG card to main, even if the type mentions a keyword", () => {
@@ -138,5 +148,62 @@ describe("limitText", () => {
     expect(limitText("  Blue-Eyes ", 80)).toBe("Blue-Eyes");
     expect(limitText("abc🐉", 4)).toBe("abc");
     expect(limitText("abc🐉", 5)).toBe("abc🐉");
+  });
+});
+
+describe("buylistName", () => {
+  const room = DECK_NAME_MAX - " — buylist".length;
+
+  it("keeps a name that just fits, and cuts a longer one before the suffix", () => {
+    expect(buylistName("a".repeat(room))).toBe("a".repeat(room) + " — buylist");
+    expect(buylistName("a".repeat(room + 1))).toHaveLength(DECK_NAME_MAX);
+    expect(buylistName("a".repeat(80))).toBe("a".repeat(room) + " — buylist");
+  });
+
+  it("never leaves half an emoji or a stray space before the suffix", () => {
+    const short = "a".repeat(room - 1);
+    expect(buylistName(short + "🐉🐉")).toBe(short + " — buylist");
+    expect(buylistName(short + " tail")).toBe(short + " — buylist");
+  });
+});
+
+describe("priceSummary", () => {
+  const card = (estPriceUsd: number | null, inDeck = 1) => ({
+    estPriceUsd,
+    inDeck,
+  });
+
+  it("multiplies by quantity and says how many cards aren't counted", () => {
+    expect(priceSummary([card(2.5, 2), card(1)], " left")).toBe("~$6.00 left");
+    expect(priceSummary([card(2.5), card(null, 3)], " left")).toBe(
+      "~$2.50 left · 1 card without a price",
+    );
+  });
+
+  it("shows no dollar total when no card has a price", () => {
+    expect(priceSummary([card(null), card(null)])).toBe(
+      "2 cards without a price",
+    );
+  });
+
+  it("shows zero when nothing is left to buy", () => {
+    expect(priceSummary([], " left")).toBe("~$0.00 left");
+  });
+});
+
+describe("deckListUrl", () => {
+  it("leaves the defaults out and survives a round trip", () => {
+    expect(deckListUrl("YGO", "deck")).toBe("/decks");
+    for (const game of ["YGO", "MTG"] as const) {
+      for (const kind of ["deck", "wishlist"] as const) {
+        const { searchParams } = new URL(deckListUrl(game, kind), "http://x");
+        expect(parseGameParam(searchParams.get("game"))).toBe(game);
+        expect(parseKindParam(searchParams.get("kind"))).toBe(kind);
+      }
+    }
+  });
+
+  it("reads an unknown kind as decks", () => {
+    expect(parseKindParam("nonsense")).toBe("deck");
   });
 });

@@ -15,6 +15,33 @@ export function limitText(text: string, max: number): string {
   return text.trim().slice(0, max).replace(/[\uD800-\uDBFF]$/, "");
 }
 
+const BUYLIST_SUFFIX = " — buylist";
+
+/** Name of the wishlist made from a deck. Cuts the deck's name, not the suffix. */
+export function buylistName(deckName: string): string {
+  const max = DECK_NAME_MAX - BUYLIST_SUFFIX.length;
+  return limitText(deckName, max).trimEnd() + BUYLIST_SUFFIX;
+}
+
+/** "~$12.00 · 2 cards without a price", so a partial total isn't mistaken for
+ *  the whole. The dollar part is left out when no card has a price. */
+export function priceSummary(
+  cards: Array<{ estPriceUsd: number | null; inDeck: number }>,
+  suffix = "",
+): string {
+  const priced = cards.filter((c) => c.estPriceUsd !== null);
+  const total = priced.reduce((s, c) => s + (c.estPriceUsd ?? 0) * c.inDeck, 0);
+  const unpriced = cards.length - priced.length;
+  const parts: string[] = [];
+  if (priced.length > 0 || unpriced === 0) {
+    parts.push(`~$${total.toFixed(2)}${suffix}`);
+  }
+  if (unpriced > 0) {
+    parts.push(`${unpriced} card${unpriced === 1 ? "" : "s"} without a price`);
+  }
+  return parts.join(" · ");
+}
+
 // YGO Extra Deck home: Fusion / Synchro / Xyz / Link monsters (incl. Pendulum
 // and Tuner variants — substring match against the type line). Everything else,
 // and every MTG card, sits on the main board.
@@ -61,4 +88,20 @@ export function computeMissingCards(
     if (needed > 0) out.push({ card_id, needed });
   }
   return out;
+}
+
+export type DeckKind = "deck" | "wishlist";
+
+/** The `?kind=` filter of /decks. Anything unknown means decks. */
+export function parseKindParam(value: string | null): DeckKind {
+  return value === "wishlist" ? "wishlist" : "deck";
+}
+
+/** /decks with its filters. The defaults (YGO decks) stay out of the URL. */
+export function deckListUrl(game: Game, kind: DeckKind): string {
+  const params = new URLSearchParams();
+  if (game !== "YGO") params.set("game", game);
+  if (kind !== "deck") params.set("kind", kind);
+  const query = params.toString();
+  return query ? `/decks?${query}` : "/decks";
 }

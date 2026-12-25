@@ -1,6 +1,6 @@
-// CSV + file-download helpers shared by the collection export and the deck
-// buylist export. The domain-specific row builders (which columns, what totals)
-// stay in their own components; only these mechanical bits are shared.
+// CSV + file-download helpers shared by the collection export and the backup.
+// The code that decides which columns to write stays with each of them; only
+// these mechanical bits are shared.
 
 /** Quote a CSV field when it contains a comma, quote, or newline. */
 export function csvEscape(value: string | number | null | undefined): string {

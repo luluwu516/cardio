@@ -1,6 +1,6 @@
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 
-import { createClient } from "@/lib/supabase/server";
 import { ClearOfflineCache } from "@/components/ClearOfflineCache";
 import { login, signInWithGoogle } from "./actions";
 
@@ -11,11 +11,9 @@ export default async function LoginPage({
 }: {
   searchParams: SearchParams;
 }) {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (user) redirect("/");
+  // Set by the proxy for signed-in users. Asking Supabase again here would double
+  // the wait while Auth is down.
+  if ((await headers()).get("x-cardio-user-name")) redirect("/");
 
   const { error } = await searchParams;
 

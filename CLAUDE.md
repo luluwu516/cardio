@@ -42,8 +42,8 @@ supabase/schema.sql       Entire database schema
 ## Architecture
 
 - **Reads:** Server Components query Supabase directly. **Writes:** Server Actions in each feature's `actions.ts`, which check the user, write, then `revalidatePath`. **Route Handlers** exist for searches the browser triggers, plus health.
-- **Auth:** `proxy.ts` refreshes the session on every matched request and redirects signed-out page requests to `/login`. If Supabase Auth itself fails (no status, 429 or 5xx), pages get a 503 instead and the session cookies are kept. It treats all of `/api/*` as public, so **every new route handler must check auth itself** and return a JSON 401. The matcher skips `/manifest.webmanifest` and `/sw.js`, which must load without a session, and image files at the root of `public/` only. Put new images there, not in subfolders.
-- The proxy passes the display name to `TopBar` in the `x-cardio-user-name` header (URL-encoded, since headers are Latin-1 only; any inbound copy is stripped), which avoids a second auth call per page.
+- **Auth:** `proxy.ts` refreshes the session on every matched request and redirects signed-out page requests to `/login`. If Supabase Auth itself fails (no status, 429, 5xx, or no answer within 5 seconds), pages get a 503 and `/api/*` a 401 straight from the proxy, and the session cookies are kept. It treats all of `/api/*` as public, so **every new route handler must check auth itself** and return a JSON 401. The matcher skips `/manifest.webmanifest` and `/sw.js`, which must load without a session, and image files at the root of `public/` only. Put new images there, not in subfolders.
+- The proxy passes the display name to `TopBar` and the login page in the `x-cardio-user-name` header (URL-encoded, since headers are Latin-1 only; any inbound copy is stripped), which avoids a second auth call per page.
 - **External APIs:** YGOPRODeck (YGO) and Scryfall (MTG), called only from the server. Clients live in `lib/cards/ygoprodeck.ts` and `lib/cards/scryfall.ts`. Give every upstream fetch `AbortSignal.timeout(8000)` and a `next.revalidate`.
 
 ## Data model

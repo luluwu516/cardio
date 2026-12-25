@@ -10,8 +10,13 @@ import { pickDisplayName } from "@/lib/auth/displayName";
 const PUBLIC_PATHS = ["/login", "/auth"];
 
 // Request header set on the forwarded request after getUser succeeds.
-// components/TopBar.tsx reads it instead of doing a second auth round-trip.
+// components/TopBar.tsx and app/login/page.tsx read it instead of doing a
+// second auth round-trip.
 const USER_NAME_HEADER = "x-cardio-user-name";
+
+// supabase-js retries a failing token refresh for about 25 seconds, so cap the
+// whole auth check instead of each request.
+const AUTH_TIMEOUT_MS = 5000;
 
 // True when getUser failed because Supabase is unreachable, broken or rate
 // limiting us, which says nothing about whether the user is signed in.
@@ -30,10 +35,15 @@ export async function updateSession(request: NextRequest) {
   // to the final response at the bottom.
   let pendingCookies: { name: string; value: string; options: CookieOptions }[] = [];
 
+  const deadline = AbortSignal.timeout(AUTH_TIMEOUT_MS);
+
   const supabase = createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     {
+      // Past the deadline the leftover retries fail without reaching Supabase,
+      // so they can't rotate the refresh token after we have responded.
+      global: { fetch: (url, init) => fetch(url, { ...init, signal: deadline }) },
       cookies: {
         getAll: () => request.cookies.getAll(),
         setAll: (toSet) => {
@@ -46,8 +56,14 @@ export async function updateSession(request: NextRequest) {
 
   // Required: refreshes the auth token if needed. Calling anything else
   // first risks shipping stale cookies to the browser.
-  const { data: { user }, error } = await supabase.auth.getUser();
-  const outage = isAuthOutage(error);
+  const result = await Promise.race([
+    supabase.auth.getUser(),
+    new Promise<null>((resolve) => {
+      deadline.addEventListener("abort", () => resolve(null));
+    }),
+  ]);
+  const user = result?.data.user ?? null;
+  const outage = !result || isAuthOutage(result.error);
 
   const path = request.nextUrl.pathname;
   const isApi = path.startsWith("/api/");
@@ -57,15 +73,7 @@ export async function updateSession(request: NextRequest) {
   // that on: the refresh token is still good once the outage ends. A refresh
   // that succeeded has non-empty values (plus blanks for stale chunks) and must
   // be kept whole.
-  if (pendingCookies.length > 0 && outage && pendingCookies.every((c) => !c.value)) {
-    // Route handlers can write cookies, so hide the expired session from them:
-    // their own client would retry the refresh and clear it for real.
-    if (isApi) {
-      for (const c of pendingCookies) request.cookies.delete(c.name);
-      fwdHeaders.set("cookie", request.headers.get("cookie") ?? "");
-    }
-    pendingCookies = [];
-  }
+  if (outage && pendingCookies.every((c) => !c.value)) pendingCookies = [];
 
   // Encoded because header values are Latin-1 only: a name like "吳露" would
   // otherwise throw here and fail every request. TopBar decodes it.
@@ -74,7 +82,11 @@ export async function updateSession(request: NextRequest) {
   }
 
   let response: NextResponse;
-  if (outage && !isPublic) {
+  if (outage && isApi) {
+    // Answer for the route handler: its own client would start the same retries
+    // again, and could clear the session cookies.
+    response = NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  } else if (outage && !isPublic) {
     // Not a redirect: /login wipes the offline cache, and the user may well be
     // signed in. The service worker answers a 503 with the cached page.
     response = new NextResponse(

@@ -98,6 +98,8 @@ There is no Supabase CLI or migration runner. `schema.sql` is the source of trut
 
 Registered in production builds only; test it with `next build && next start` or a deployment. Pages and RSC payloads are network-first and fall back to the cache offline or on a 503, `/_next/static` is cache-first, and `/api`, `/auth` and non-GET requests are never cached. A page whose query failed must show the message with `components/LoadError.tsx`, whose `data-offline-skip` attribute keeps it out of the cache, or the error replaces the user's offline copy. Bump `CACHE` only when the format of the cached content changes, since a new name deletes the offline collection on users' devices. Keep the `cardio-offline` prefix: `ClearOfflineCache` uses it to wipe cached private pages on `/login`.
 
+The installed app launches at `/`, whose redirect is never cached. When that request fails or gets a 503, the worker itself redirects to `/collection`, which then follows the rules above; online, `/` is untouched. Next can show `/collection` without ever requesting its HTML (after email sign-in, for example), so `app/collection/SaveForOffline.tsx` messages the worker, which downloads the HTML only if no copy is cached. Do this in the worker, not with `fetch("/collection")` in the page, which would go through `cacheFirst` and skip the `data-offline-skip` check. Open the cache before the fetch: if `/login` deletes the cache meanwhile, the late write goes to the deleted cache instead of putting private data back.
+
 ## Code style
 
 - Import across folders with `@/`. Keep feature-specific components in their route folder.

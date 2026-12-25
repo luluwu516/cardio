@@ -13,9 +13,16 @@
 //   - page documents + RSC payloads                             → network-first,
 //     falling back to the cache when offline or when the server answers 503
 //     (the proxy does that while Supabase is down)
+//   - "/" in those same cases                                   → redirect to
+//     /collection, which "/" does online too. Installed apps launch at "/", and
+//     a redirect is never cached.
 //   - everything else same-origin                               → cache-first
 //   - /api/* and /auth/* (dynamic / security-sensitive)         → passthrough
 //   - non-GET (server actions, mutations) and cross-origin      → passthrough
+//
+// Next often shows /collection without requesting its HTML, e.g. after signing in
+// with email, but launching the app offline needs that HTML. So the page sends a
+// message once it has loaded, and saveCollection() downloads the HTML if missing.
 //
 // The cache holds authenticated HTML, so it's wiped on logout — see
 // components/ClearOfflineCache.tsx, mounted on the login page.
@@ -23,6 +30,11 @@
 // Bump the suffix only when the format of the cached content changes: it deletes
 // the offline collection from every device on the next activate.
 const CACHE = "cardio-offline-v1";
+
+const HOME = "/collection";
+
+// Sent by app/collection/SaveForOffline.tsx.
+const SAVE_COLLECTION = "save-collection";
 
 // Pages put this attribute on the message they show when a query fails. They
 // still answer 200 (loading.tsx has already started the stream), so this is the
@@ -95,6 +107,10 @@ self.addEventListener("fetch", (event) => {
   event.respondWith(cacheFirst(req));
 });
 
+self.addEventListener("message", (event) => {
+  if (event.data === SAVE_COLLECTION) event.waitUntil(saveCollection());
+});
+
 async function cacheFirst(req) {
   const cached = await caches.match(req);
   if (cached) return cached;
@@ -116,22 +132,49 @@ async function cachePage(cache, req, res) {
   if (!text.includes(DO_NOT_CACHE)) await cache.put(req, res);
 }
 
+// The latest write of the /collection HTML. The page can send its message while
+// its own HTML is still being saved, and waiting avoids a second download.
+let collectionWrite = Promise.resolve();
+
+function saveCollection() {
+  collectionWrite = collectionWrite.catch(() => {}).then(async () => {
+    // Open the cache before fetching. If /login deletes it meanwhile, this handle
+    // still points at the deleted cache, so private data can't be written back.
+    const cache = await caches.open(CACHE);
+    // Next's `Vary: rsc` keeps this from matching a cached RSC payload.
+    if (await cache.match(HOME, { ignoreSearch: true })) return;
+    // "manual" so a redirect to /login isn't followed and saved as /collection.
+    const res = await fetch(HOME, { redirect: "manual" });
+    if (res.ok) await cachePage(cache, HOME, res);
+  });
+  // Failing only means no offline copy yet; the next visit tries again.
+  return collectionWrite.catch(() => {});
+}
+
 async function networkFirst(event) {
   const req = event.request;
+  const { pathname } = new URL(req.url);
+  const isPage = req.mode === "navigate";
   const cache = await caches.open(CACHE);
   try {
     const res = await fetch(req);
-    if (res.ok) event.waitUntil(cachePage(cache, req, res.clone()));
+    if (res.ok) {
+      const write = cachePage(cache, req, res.clone());
+      event.waitUntil(write);
+      if (isPage && pathname === HOME) collectionWrite = write;
+    }
     if (res.status === 503) {
+      if (isPage && pathname === "/") return Response.redirect(HOME);
       return (await cache.match(req, { ignoreSearch: true })) ?? res;
     }
     return res;
   } catch {
+    if (isPage && pathname === "/") return Response.redirect(HOME);
     // `ignoreSearch` so a cached page still matches when Next appends a
     // per-build `?_rsc=` hash to the client-navigation request.
     const cached = await cache.match(req, { ignoreSearch: true });
     if (cached) return cached;
-    if (req.mode === "navigate") return offlineResponse();
+    if (isPage) return offlineResponse();
     return Response.error();
   }
 }

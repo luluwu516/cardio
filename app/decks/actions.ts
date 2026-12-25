@@ -106,12 +106,13 @@ export async function changeDeckCardQuantity(
 
   const { supabase, user } = await requireUser();
 
-  const { data: deck } = await supabase
+  const { data: deck, error: deckError } = await supabase
     .from("decks")
     .select("id, game, is_wishlist")
     .eq("id", deckId)
     .eq("user_id", user.id)
     .maybeSingle();
+  if (deckError) throw new Error(deckError.message);
   if (!deck) throw new Error("Deck not found");
   if (deck.game !== game) throw new Error("Card game does not match deck game");
 
@@ -209,12 +210,13 @@ export async function setWishlistNote(
   const { supabase, user } = await requireUser();
 
   // Ownership check via the deck (deck_cards has no user_id of its own).
-  const { data: deck } = await supabase
+  const { data: deck, error: deckError } = await supabase
     .from("decks")
     .select("id")
     .eq("id", deckId)
     .eq("user_id", user.id)
     .maybeSingle();
+  if (deckError) throw new Error(deckError.message);
   if (!deck) throw new Error("Deck not found");
 
   const trimmed = note.trim().slice(0, NOTE_MAX);
@@ -233,25 +235,28 @@ export async function setWishlistNote(
 
 // The still-to-buy cards of a source deck: quantity in the deck beyond what the
 // user owns. Recomputed server-side (never trust a client-sent list). Returns
-// [{ card_id, needed }].
+// [{ card_id, needed }]. Throws if either read fails: carrying on would report
+// "nothing to buy", or put the whole deck on the wishlist.
 async function missingCardsOf(
   supabase: Awaited<ReturnType<typeof requireUser>>["supabase"],
   userId: string,
   sourceDeckId: string,
 ): Promise<Array<{ card_id: string; needed: number }>> {
-  const { data: deckCards } = await supabase
+  const { data: deckCards, error: deckCardsError } = await supabase
     .from("deck_cards")
     .select("card_id, quantity")
     .eq("deck_id", sourceDeckId);
+  if (deckCardsError) throw new Error(deckCardsError.message);
   const rows = (deckCards ?? []) as Array<{ card_id: string; quantity: number }>;
   if (rows.length === 0) return [];
 
   const cardIds = rows.map((r) => r.card_id);
-  const { data: owned } = await supabase
+  const { data: owned, error: ownedError } = await supabase
     .from("user_cards")
     .select("card_id, quantity")
     .eq("user_id", userId)
     .in("card_id", cardIds);
+  if (ownedError) throw new Error(ownedError.message);
 
   return computeMissingCards(
     rows,
@@ -266,12 +271,13 @@ export async function createWishlistFromDeck(
 ): Promise<string> {
   const { supabase, user } = await requireUser();
 
-  const { data: src } = await supabase
+  const { data: src, error: srcError } = await supabase
     .from("decks")
     .select("id, name, game")
     .eq("id", sourceDeckId)
     .eq("user_id", user.id)
     .maybeSingle();
+  if (srcError) throw new Error(srcError.message);
   if (!src) throw new Error("Deck not found");
 
   const missing = await missingCardsOf(supabase, user.id, sourceDeckId);
@@ -297,7 +303,11 @@ export async function createWishlistFromDeck(
       quantity: m.needed,
     })),
   );
-  if (insError) throw insError;
+  if (insError) {
+    // Don't leave an empty wishlist behind; its deck_cards cascade.
+    await supabase.from("decks").delete().eq("id", wl.id).eq("user_id", user.id);
+    throw new Error(insError.message);
+  }
 
   revalidatePath("/decks");
   return wl.id;
@@ -310,12 +320,13 @@ export async function addMissingToWishlist(
 ): Promise<string> {
   const { supabase, user } = await requireUser();
 
-  const { data: target } = await supabase
+  const { data: target, error: targetError } = await supabase
     .from("decks")
     .select("id, is_wishlist")
     .eq("id", targetWishlistId)
     .eq("user_id", user.id)
     .maybeSingle();
+  if (targetError) throw new Error(targetError.message);
   if (!target || !target.is_wishlist) throw new Error("Wishlist not found");
 
   const missing = await missingCardsOf(supabase, user.id, sourceDeckId);
@@ -323,11 +334,14 @@ export async function addMissingToWishlist(
 
   // Read current quantities so we can increment (deck_cards has no upsert-add).
   const cardIds = missing.map((m) => m.card_id);
-  const { data: existing } = await supabase
+  const { data: existing, error: existingError } = await supabase
     .from("deck_cards")
     .select("card_id, quantity")
     .eq("deck_id", targetWishlistId)
     .in("card_id", cardIds);
+  // Treating a failed read as 0 would overwrite the wishlist's quantities with
+  // smaller ones.
+  if (existingError) throw new Error(existingError.message);
   const curByCard = new Map<string, number>();
   for (const e of (existing ?? []) as Array<{ card_id: string; quantity: number }>) {
     curByCard.set(e.card_id, e.quantity);

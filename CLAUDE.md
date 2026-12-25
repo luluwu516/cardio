@@ -115,3 +115,4 @@ Confirmed in the code and not yet fixed. Remove entries as they are resolved.
 - Offline, a page opened by tapping a link can be older than the same page opened directly, because the service worker caches the two separately.
 - Opening `/login` during an outage still wipes the offline collection, and nothing tells the user when a page comes from the offline cache because of a 503.
 - Next.js hides thrown Server Action messages in production, so inline errors from client-called actions show generic text there (the real message appears only in dev). Showing the real text means returning the error instead of throwing it.
+- When a read fails, the page shows the raw error text, e.g. "fetch failed", instead of a message the user can act on.

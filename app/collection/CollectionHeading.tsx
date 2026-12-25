@@ -4,7 +4,14 @@ import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { callAction } from "@/lib/actionResult";
-import { rowsFromCsv, skippedText, type ImportResult } from "@/lib/backup";
+import {
+  addResults,
+  importBatches,
+  importedText,
+  NOTHING_IMPORTED,
+  rowsFromCsv,
+  skippedText,
+} from "@/lib/backup";
 import { useOnlineStatus } from "@/lib/useOnlineStatus";
 import { importCollectionBackup } from "./actions";
 
@@ -12,10 +19,6 @@ import { importCollectionBackup } from "./actions";
 // restore-import control appears. Deliberately long so it's never triggered by
 // accident — cloud data loss is unlikely, this is a break-glass feature.
 const HOLD_MS = 6000;
-
-// Send rows to the server action in small batches: a full backup embeds each
-// card's `raw`, so one payload could blow past the server-action body limit.
-const IMPORT_BATCH = 100;
 
 export function CollectionHeading() {
   const router = useRouter();
@@ -54,38 +57,27 @@ export function CollectionHeading() {
     setBusy(true);
     setError(null);
     setMessage(null);
-    const total: ImportResult = {
-      cards: 0,
-      entries: 0,
-      noCardData: 0,
-      invalid: 0,
-    };
+    let total = NOTHING_IMPORTED;
     let rowsInFile = 0;
     try {
       const text = await file.text();
       const rows = rowsFromCsv(text);
       if (rows.length === 0) throw new Error("No rows found in the file.");
       rowsInFile = rows.length;
-      for (let i = 0; i < rows.length; i += IMPORT_BATCH) {
-        const res = await callAction(
-          importCollectionBackup,
-          rows.slice(i, i + IMPORT_BATCH),
+      // One at a time and in order: later rows rely on cards created by earlier ones.
+      for (const batch of importBatches(rows)) {
+        total = addResults(
+          total,
+          await callAction(importCollectionBackup, batch),
         );
-        total.cards += res.cards;
-        total.entries += res.entries;
-        total.noCardData += res.noCardData;
-        total.invalid += res.invalid;
       }
-      setMessage(
-        `Imported ${total.entries} entries (${total.cards} cards).` +
-          skippedText(total),
-      );
+      setMessage(importedText(total) + skippedText(total));
     } catch (err) {
       const reason = (err as Error).message;
       setError(
         rowsInFile === 0
           ? reason
-          : `imported ${total.entries} of ${rowsInFile} rows before it stopped. You can import the same file again to finish. Reason: ${reason}`,
+          : `imported ${total.entries + total.deckCards} of ${rowsInFile} rows before it stopped. You can import the same file again to finish. Reason: ${reason}`,
       );
     } finally {
       setBusy(false);
@@ -110,8 +102,9 @@ export function CollectionHeading() {
         <div className="mt-2 rounded-lg border border-zinc-200 bg-zinc-50 p-3 text-sm dark:border-zinc-800 dark:bg-zinc-900">
           <div className="flex items-center justify-between gap-3">
             <p className="text-xs text-zinc-500">
-              Restore from a backup CSV. Existing cards are updated to the
-              backup&apos;s quantities; nothing is deleted.
+              Restore from a backup CSV. Existing cards, decks and wishlists
+              are updated to the backup&apos;s quantities and notes; nothing is
+              deleted.
             </p>
             <button
               onClick={() => setRevealed(false)}

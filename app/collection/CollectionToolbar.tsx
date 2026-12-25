@@ -84,7 +84,7 @@ export function CollectionToolbar({
           >
             Export {gameFilter} CSV
           </button>
-          {/* Full restore backup of the whole collection (both games). */}
+          {/* Full restore backup: collection (both games), decks, wishlists. */}
           <button
             onClick={onBackup}
             disabled={backupBusy || ygoCount + mtgCount === 0 || !online}

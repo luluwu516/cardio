@@ -9,6 +9,9 @@ import { fetchCardRow } from "@/lib/cards/upsert";
 import {
   boardForCard,
   computeMissingCards,
+  DECK_NAME_MAX,
+  DECK_NOTE_MAX,
+  limitText,
   MAY_BE_SAVED_MESSAGE,
 } from "@/lib/cards/deck";
 import type { Game } from "@/lib/cards/types";
@@ -34,12 +37,6 @@ function parseGame(raw: FormDataEntryValue | null): Game | null {
   return raw === "YGO" || raw === "MTG" ? raw : null;
 }
 
-// Server-side caps so a crafted request can't bypass the client maxLength and
-// store unbounded text (the inputs are RLS-scoped to the user, so this is
-// robustness, not a cross-user risk).
-const NAME_MAX = 80;
-const NOTE_MAX = 120;
-
 // Bump a deck's updated_at so the Decks list "Updated …" and its ordering
 // reflect card/note edits, not just renames. deck_cards changes don't touch
 // the decks row on their own, so the updated_at trigger never fires for them.
@@ -54,9 +51,7 @@ async function touchDeck(
 }
 
 export async function createDeck(formData: FormData) {
-  const name = String(formData.get("name") ?? "")
-    .trim()
-    .slice(0, NAME_MAX);
+  const name = limitText(String(formData.get("name") ?? ""), DECK_NAME_MAX);
   const game = parseGame(formData.get("game"));
   if (!name || !game) return;
   const isWishlist = formData.get("type") === "wishlist";
@@ -82,9 +77,7 @@ export async function createDeck(formData: FormData) {
 
 export async function renameDeck(formData: FormData) {
   const id = String(formData.get("id") ?? "");
-  const name = String(formData.get("name") ?? "")
-    .trim()
-    .slice(0, NAME_MAX);
+  const name = limitText(String(formData.get("name") ?? ""), DECK_NAME_MAX);
   if (!id || !name) return;
 
   const { supabase, user } = await requireUser();
@@ -253,7 +246,7 @@ export const setWishlistNote = defineAction(async (
   if (deckError) return fail(deckError.message);
   if (!deck) return fail("Deck not found");
 
-  const trimmed = note.trim().slice(0, NOTE_MAX);
+  const trimmed = limitText(note, DECK_NOTE_MAX);
   const { data: written, error } = await supabase
     .from("deck_cards")
     .update({ note: trimmed || null })

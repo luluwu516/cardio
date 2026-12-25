@@ -1,7 +1,7 @@
 const BASE = "https://db.ygoprodeck.com/api/v7";
 
 // Abort upstream calls that hang so a slow YGOPRODeck can't stall a request
-// (the deck buylist fires one per missing card and awaits them together).
+// (the deck page waits for prices before it can show anything).
 const FETCH_TIMEOUT_MS = 8000;
 
 export interface YgoCard {
@@ -137,10 +137,13 @@ function buildBaseYgoParams(filters: YgoSearchFilters): URLSearchParams {
   return params;
 }
 
-async function fetchYgoCards(params: URLSearchParams): Promise<YgoCard[]> {
+async function fetchYgoCards(
+  params: URLSearchParams,
+  revalidate = 60,
+): Promise<YgoCard[]> {
   const res = await fetch(`${BASE}/cardinfo.php?${params}`, {
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    next: { revalidate: 60 },
+    next: { revalidate },
   });
   if (res.status === 400) return [];
   if (!res.ok) throw new Error(`YGOPRODeck search ${res.status}`);
@@ -218,6 +221,21 @@ export async function getYgoById(
   if (!res.ok) throw new Error(`YGOPRODeck fetch ${res.status}`);
   const data = (await res.json()) as YgoSearchResponse;
   return data.data?.[0] ?? null;
+}
+
+/** Several cards in one request: more than 20 per second gets our IP blocked for
+ *  an hour. Cards that don't exist or couldn't be fetched are left out; it never
+ *  throws. */
+export async function getYgoByIds(passcodes: string[]): Promise<YgoCard[]> {
+  if (passcodes.length === 0) return [];
+  try {
+    return await fetchYgoCards(
+      new URLSearchParams({ id: passcodes.join(",") }),
+      3600,
+    );
+  } catch {
+    return [];
+  }
 }
 
 export function ygoImage(c: YgoCard): string | null {

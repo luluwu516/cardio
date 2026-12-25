@@ -155,6 +155,35 @@ export async function getScryfallById(
   return (await res.json()) as ScryfallCard;
 }
 
+const COLLECTION_BATCH = 75; // the most /cards/collection accepts
+const COLLECTION_GAP_MS = 500; // its limit is 2 requests per second
+
+/** Several cards in as few requests as possible. Cards that don't exist or
+ *  couldn't be fetched are left out; it never throws. */
+export async function getScryfallByIds(ids: string[]): Promise<ScryfallCard[]> {
+  const cards: ScryfallCard[] = [];
+  try {
+    for (let i = 0; i < ids.length; i += COLLECTION_BATCH) {
+      if (i > 0) await new Promise((r) => setTimeout(r, COLLECTION_GAP_MS));
+      const batch = ids.slice(i, i + COLLECTION_BATCH);
+      const res = await fetch(`${BASE}/cards/collection`, {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ identifiers: batch.map((id) => ({ id })) }),
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+        next: { revalidate: 3600 },
+      });
+      // Don't send the rest: more requests after a 429 can get the app banned.
+      if (!res.ok) break;
+      const data = (await res.json()) as ScryfallSearchResponse;
+      cards.push(...(data.data ?? []));
+    }
+  } catch {
+    // Timed out or unreachable: return what arrived before.
+  }
+  return cards;
+}
+
 export function scryfallImage(c: ScryfallCard): string | null {
   return (
     c.image_uris?.normal ??

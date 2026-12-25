@@ -3,12 +3,13 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { callAction, LostReplyError } from "@/lib/actionResult";
-import { MAY_BE_SAVED_MESSAGE } from "@/lib/cards/deck";
+import { DECK_NOTE_MAX, MAY_BE_SAVED_MESSAGE } from "@/lib/cards/deck";
 import type { Game, SearchHit } from "@/lib/cards/types";
 import { SearchInput } from "@/components/SearchInput";
+import { useDrafts, type Drafts } from "@/lib/useDrafts";
 import { useOnlineStatus } from "@/lib/useOnlineStatus";
 import { useQuantityEdits } from "@/lib/useQuantityEdits";
 import { QuantityProblems } from "@/components/QuantityProblems";
@@ -126,6 +127,23 @@ export function DeckEditor({
   // accumulates into one Confirm.
   const edits = useQuantityEdits(inDeckByExt);
 
+  // Notes being typed, keyed by cardId. Kept here, not in the rows, because Store
+  // mode removes the rows.
+  const storedNotes = useMemo(
+    () => new Map(mainCards.map((c) => [c.cardId, c.note ?? ""])),
+    [mainCards],
+  );
+  const notes = useDrafts(storedNotes, (cardId, note) =>
+    callAction(setWishlistNote, deckId, cardId, note),
+  );
+  // Removing a focused input doesn't fire its blur, so the browser's Back would
+  // lose the note.
+  const saveNotes = useRef(notes.saveAll);
+  useEffect(() => {
+    saveNotes.current = notes.saveAll;
+  });
+  useEffect(() => () => saveNotes.current(), []);
+
   const missingRows: MissingRow[] = [...mainCards, ...extraCards]
     .map((c) => {
       const needed = Math.max(0, c.inDeck - c.owned);
@@ -149,16 +167,6 @@ export function DeckEditor({
     (s, c) => s + (c.estPriceUsd ?? 0) * c.inDeck,
     0,
   );
-
-  async function handleNote(cardId: string, note: string) {
-    setError(null);
-    try {
-      await callAction(setWishlistNote, deckId, cardId, note);
-    } catch (e) {
-      setError((e as Error).message);
-      throw e; // so NoteField doesn't claim it saved
-    }
-  }
 
   async function pushBuylist(run: () => Promise<string>) {
     if (wlBusy) return;
@@ -263,7 +271,10 @@ export function DeckEditor({
             </p>
           </div>
           <button
-            onClick={() => setStoreMode(true)}
+            onClick={() => {
+              notes.saveAll();
+              setStoreMode(true);
+            }}
             disabled={mainCards.length === 0}
             className="shrink-0 rounded-md bg-zinc-900 px-3 py-2 text-sm font-medium text-white hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-white dark:text-black dark:hover:bg-zinc-200"
           >
@@ -506,7 +517,7 @@ export function DeckEditor({
           cards={mainCards}
           edits={edits}
           onConfirm={confirm}
-          onNote={handleNote}
+          notes={notes}
           online={online}
           bounds={null}
           emptyHint="Search above to add cards you want to buy."
@@ -543,7 +554,7 @@ function BoardSection({
   cards,
   edits,
   onConfirm,
-  onNote,
+  notes,
   online,
   bounds,
   emptyHint = "No cards yet. Use the search above to add.",
@@ -553,7 +564,7 @@ function BoardSection({
   edits: ReturnType<typeof useQuantityEdits>;
   onConfirm: (externalId: string) => void;
   /** When set, each row shows an editable note (wanted rarity / printing). */
-  onNote?: (cardId: string, note: string) => Promise<void>;
+  notes?: Drafts;
   online: boolean;
   bounds: BoardBounds | null;
   emptyHint?: string;
@@ -694,11 +705,8 @@ function BoardSection({
                     {saveError}
                   </p>
                 ) : null}
-                {onNote ? (
-                  <NoteField
-                    initial={dc.note ?? ""}
-                    onSave={(n) => onNote(dc.cardId, n)}
-                  />
+                {notes ? (
+                  <NoteField cardId={dc.cardId} notes={notes} online={online} />
                 ) : null}
               </li>
             );
@@ -709,53 +717,74 @@ function BoardSection({
   );
 }
 
-// Wishlist per-item note. Saves on blur (only when changed) and flashes a
-// transient "Saved ✓" so the silent server write has a clear confirmation —
-// cheaper and more contextual than a global toast for this one field.
+// Wishlist per-item note. Saves on blur and flashes a transient "Saved ✓" so the
+// silent server write has a clear confirmation — cheaper and more contextual than
+// a global toast for this one field.
 function NoteField({
-  initial,
-  onSave,
+  cardId,
+  notes,
+  online,
 }: {
-  initial: string;
-  onSave: (note: string) => Promise<void>;
+  cardId: string;
+  notes: Drafts;
+  online: boolean;
 }) {
-  const [value, setValue] = useState(initial);
-  const [status, setStatus] = useState<"idle" | "saving" | "saved">("idle");
+  const { text, saving, unsaved, error } = notes.view(cardId);
+  const [focused, setFocused] = useState(false);
+  const [justSaved, setJustSaved] = useState(false);
 
-  async function commit() {
-    if (value.trim() === initial.trim()) return;
-    setStatus("saving");
-    try {
-      await onSave(value);
-    } catch {
-      setStatus("idle"); // the editor shows the error; blur again to retry
-      return;
-    }
-    setStatus("saved");
-    setTimeout(() => setStatus("idle"), 1500);
+  async function save() {
+    if (!online || !(await notes.save(cardId))) return;
+    setJustSaved(true);
+    setTimeout(() => setJustSaved(false), 1500);
   }
 
+  const status = saving ? "Saving…" : justSaved && !unsaved ? "Saved ✓" : null;
+
   return (
-    <div className="relative">
-      <input
-        type="text"
-        value={value}
-        onChange={(e) => setValue(e.target.value)}
-        onBlur={commit}
-        placeholder="Note"
-        className="w-full rounded-md border border-zinc-200 bg-zinc-50 px-2 py-1 pr-14 text-xs outline-none focus:border-zinc-400 dark:border-zinc-800 dark:bg-zinc-950"
-      />
-      {status !== "idle" ? (
-        <span
-          className={
-            "absolute right-2 top-1/2 -translate-y-1/2 text-xs " +
-            (status === "saved"
-              ? "text-emerald-600 dark:text-emerald-400"
-              : "text-zinc-500")
-          }
+    <div>
+      <div className="relative">
+        <input
+          type="text"
+          value={text}
+          maxLength={DECK_NOTE_MAX}
+          readOnly={!online}
+          onChange={(e) => notes.type(cardId, e.target.value)}
+          onFocus={() => setFocused(true)}
+          onBlur={() => {
+            setFocused(false);
+            save();
+          }}
+          placeholder="Note"
+          className="w-full rounded-md border border-zinc-200 bg-zinc-50 px-2 py-1 pr-14 text-xs outline-none focus:border-zinc-400 dark:border-zinc-800 dark:bg-zinc-950"
+        />
+        {status ? (
+          <span
+            className={
+              "absolute right-2 top-1/2 -translate-y-1/2 text-xs " +
+              (saving
+                ? "text-zinc-500"
+                : "text-emerald-600 dark:text-emerald-400")
+            }
+          >
+            {status}
+          </span>
+        ) : null}
+      </div>
+      {unsaved && !saving && (!focused || !online) ? (
+        <p
+          role="alert"
+          className="mt-1 flex items-start justify-between gap-3 text-xs text-red-600 dark:text-red-400"
         >
-          {status === "saving" ? "Saving…" : "Saved ✓"}
-        </span>
+          <span>Note not saved yet. {error}</span>
+          <button
+            onClick={save}
+            disabled={!online}
+            className="shrink-0 underline disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            Retry
+          </button>
+        </p>
       ) : null}
     </div>
   );

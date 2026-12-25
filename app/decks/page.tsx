@@ -1,13 +1,15 @@
 import { createClient } from "@/lib/supabase/server";
 import { LoadError } from "@/components/LoadError";
 import { SubmitButton } from "@/components/SubmitButton";
+import { parseKindParam } from "@/lib/cards/deck";
+import { parseGameParam } from "@/lib/cards/types";
 import { createDeck } from "./actions";
 import { DecksList, type DeckListRow } from "./DecksList";
 
 export default async function DecksPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string }>;
+  searchParams: Promise<{ error?: string; game?: string; kind?: string }>;
 }) {
   const supabase = await createClient();
   const { data, error } = await supabase
@@ -16,8 +18,8 @@ export default async function DecksPage({
     .order("updated_at", { ascending: false });
 
   const decks = (data ?? []) as DeckListRow[];
-  // Set by a create-deck action that failed and redirected here.
-  const { error: actionError } = await searchParams;
+  // `error` is set by a create-deck action that failed and redirected here.
+  const { error: actionError, game, kind } = await searchParams;
 
   return (
     <main className="mx-auto w-full max-w-3xl px-4 pb-24 pt-6">
@@ -91,7 +93,11 @@ export default async function DecksPage({
           No decks yet — create your first deck above.
         </p>
       ) : (
-        <DecksList decks={decks} />
+        <DecksList
+          decks={decks}
+          initialGame={parseGameParam(game ?? null)}
+          initialKind={parseKindParam(kind ?? null)}
+        />
       )}
     </main>
   );

@@ -62,3 +62,19 @@ export function computeMissingCards(
   }
   return out;
 }
+
+export type DeckKind = "deck" | "wishlist";
+
+/** The `?kind=` filter of /decks. Anything unknown means decks. */
+export function parseKindParam(value: string | null): DeckKind {
+  return value === "wishlist" ? "wishlist" : "deck";
+}
+
+/** /decks with its filters. The defaults (YGO decks) stay out of the URL. */
+export function deckListUrl(game: Game, kind: DeckKind): string {
+  const params = new URLSearchParams();
+  if (game !== "YGO") params.set("game", game);
+  if (kind !== "deck") params.set("kind", kind);
+  const query = params.toString();
+  return query ? `/decks?${query}` : "/decks";
+}

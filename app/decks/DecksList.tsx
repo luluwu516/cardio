@@ -1,23 +1,55 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { useMemo, useSyncExternalStore } from "react";
+
+import { deckListUrl, parseKindParam, type DeckKind } from "@/lib/cards/deck";
+import { parseGameParam, type Game } from "@/lib/cards/types";
 
 export interface DeckListRow {
   id: string;
   name: string;
-  game: "YGO" | "MTG";
+  game: Game;
   is_wishlist: boolean;
   updated_at: string;
 }
 
-type GameFilter = "YGO" | "MTG";
-const FILTERS: GameFilter[] = ["YGO", "MTG"];
-type KindFilter = "deck" | "wishlist";
+const FILTERS: Game[] = ["YGO", "MTG"];
 
-export function DecksList({ decks }: { decks: DeckListRow[] }) {
-  const [gameFilter, setGameFilter] = useState<GameFilter>("YGO");
-  const [kindFilter, setKindFilter] = useState<KindFilter>("deck");
+const neverChanges = () => () => {};
+
+/**
+ * `initialGame` and `initialKind` are the filters the server rendered. The first
+ * render must repeat them rather than read the URL: offline, the service worker
+ * answers with a copy saved under other filters. Then the URL decides.
+ */
+export function DecksList({
+  decks,
+  initialGame,
+  initialKind,
+}: {
+  decks: DeckListRow[];
+  initialGame: Game;
+  initialKind: DeckKind;
+}) {
+  const searchParams = useSearchParams();
+  const hydrated = useSyncExternalStore(
+    neverChanges,
+    () => true,
+    () => false,
+  );
+  const gameFilter = hydrated
+    ? parseGameParam(searchParams.get("game"))
+    : initialGame;
+  const kindFilter = hydrated
+    ? parseKindParam(searchParams.get("kind"))
+    : initialKind;
+
+  // The History API, not the router, for the same reason as CollectionList.
+  function setFilters(game: Game, kind: DeckKind) {
+    window.history.replaceState(null, "", deckListUrl(game, kind));
+  }
 
   const filtered = useMemo(
     () =>
@@ -36,7 +68,7 @@ export function DecksList({ decks }: { decks: DeckListRow[] }) {
           {FILTERS.map((f) => (
             <button
               key={f}
-              onClick={() => setGameFilter(f)}
+              onClick={() => setFilters(f, kindFilter)}
               className={
                 "rounded px-3 py-1 text-xs font-medium transition-colors " +
                 (gameFilter === f
@@ -49,10 +81,10 @@ export function DecksList({ decks }: { decks: DeckListRow[] }) {
           ))}
         </div>
         <div className="inline-flex rounded-md border border-zinc-300 p-0.5 dark:border-zinc-700">
-          {(["deck", "wishlist"] as KindFilter[]).map((k) => (
+          {(["deck", "wishlist"] as DeckKind[]).map((k) => (
             <button
               key={k}
-              onClick={() => setKindFilter(k)}
+              onClick={() => setFilters(gameFilter, k)}
               className={
                 "rounded px-3 py-1 text-xs font-medium transition-colors " +
                 (kindFilter === k
@@ -84,7 +116,7 @@ export function DecksList({ decks }: { decks: DeckListRow[] }) {
                 <div className="min-w-0">
                   <p className="truncate text-sm font-medium">{d.name}</p>
                   <p className="text-xs text-zinc-500">
-                    Updated {new Date(d.updated_at).toLocaleDateString()}
+                    Updated <LocalDate iso={d.updated_at} />
                   </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
@@ -103,5 +135,15 @@ export function DecksList({ decks }: { decks: DeckListRow[] }) {
         </ul>
       )}
     </>
+  );
+}
+
+// The server doesn't know the user's language or time zone, so only the browser
+// writes the date. A server-made one fails hydration when the two differ.
+function LocalDate({ iso }: { iso: string }) {
+  return useSyncExternalStore(
+    neverChanges,
+    () => new Date(iso).toLocaleDateString(),
+    () => "",
   );
 }

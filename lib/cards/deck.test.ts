@@ -1,6 +1,13 @@
 import { describe, it, expect } from "vitest";
 
-import { boardForCard, computeMissingCards, limitText } from "./deck";
+import {
+  boardForCard,
+  computeMissingCards,
+  deckListUrl,
+  limitText,
+  parseKindParam,
+} from "./deck";
+import { parseGameParam } from "./types";
 
 describe("boardForCard", () => {
   it("sends every MTG card to main, even if the type mentions a keyword", () => {
@@ -138,5 +145,22 @@ describe("limitText", () => {
     expect(limitText("  Blue-Eyes ", 80)).toBe("Blue-Eyes");
     expect(limitText("abc🐉", 4)).toBe("abc");
     expect(limitText("abc🐉", 5)).toBe("abc🐉");
+  });
+});
+
+describe("deckListUrl", () => {
+  it("leaves the defaults out and survives a round trip", () => {
+    expect(deckListUrl("YGO", "deck")).toBe("/decks");
+    for (const game of ["YGO", "MTG"] as const) {
+      for (const kind of ["deck", "wishlist"] as const) {
+        const { searchParams } = new URL(deckListUrl(game, kind), "http://x");
+        expect(parseGameParam(searchParams.get("game"))).toBe(game);
+        expect(parseKindParam(searchParams.get("kind"))).toBe(kind);
+      }
+    }
+  });
+
+  it("reads an unknown kind as decks", () => {
+    expect(parseKindParam("nonsense")).toBe("deck");
   });
 });

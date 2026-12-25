@@ -1,5 +1,6 @@
 import { createClient } from "@/lib/supabase/server";
 import { LoadError } from "@/components/LoadError";
+import { SubmitButton } from "@/components/SubmitButton";
 import { createDeck } from "./actions";
 import { DecksList, type DeckListRow } from "./DecksList";
 
@@ -71,9 +72,9 @@ export default async function DecksPage({
             <option value="YGO">YGO</option>
             <option value="MTG">MTG</option>
           </select>
-          <button className="rounded-md bg-zinc-900 px-3 py-2 text-sm font-medium text-white hover:bg-zinc-800 dark:bg-white dark:text-black dark:hover:bg-zinc-200">
+          <SubmitButton className="rounded-md bg-zinc-900 px-3 py-2 text-sm font-medium text-white hover:bg-zinc-800 dark:bg-white dark:text-black dark:hover:bg-zinc-200">
             Create
-          </button>
+          </SubmitButton>
         </div>
       </form>
 

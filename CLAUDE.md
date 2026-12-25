@@ -65,7 +65,7 @@ supabase/schema.sql       Entire database schema
 2. **No `service_role` key.** Everything runs under the user's RLS-scoped session. New tables need both explicit `grant`s and RLS policies; tables created by SQL get no automatic grants.
 3. **PostgREST silently truncates at 1000 rows.** Any query that can exceed that must page with `.gt("id", lastId).order("id").limit(1000)`, as in `app/collection/page.tsx`. Don't use `.range()`: it counts rows, so a row deleted between two pages makes it skip another one.
 4. **`/collection` must not select `raw`.** It is the landing page and `raw` is several KB per row. Use the derived columns `set_name`, `race`, `level`, `colors`. Adding one means updating `schema.sql` (column + backfill), `lib/cards/rawFields.ts`, `lib/cards/upsert.ts` and `importCollectionBackup`.
-5. **`cards.raw` is frozen when first cached.** Prices and banlist status go stale, so the deck page refetches prices for missing cards and pulls the current banlist.
+5. **`cards.raw` is frozen when first cached.** Prices and banlist status go stale, so the deck page refetches prices for missing cards and pulls the current banlist. `revalidatePath` also drops the cached upstream responses of that page, so every save there fetches them again.
 6. **Backup/restore must round-trip without calling the card APIs.** Restore sends 100-row batches to stay under the Server Action body limit, and must stay idempotent. A row without a valid `raw` may update the quantity of an existing card, but never create the card: `cards` rows can't be corrected afterwards. The CSV format lives in `lib/backup.ts`; files made by older versions must stay importable.
 
 ### Schema changes
@@ -78,10 +78,10 @@ There is no Supabase CLI or migration runner. `schema.sql` is the source of trut
 - **Rarities:** YGOPRODeck returns junk rarities. Go through `lib/cards/variants.ts`; unknown but plausible values are kept on purpose.
 - **Boards:** `boardForCard` sends Fusion/Synchro/Xyz/Link to `extra`. A card sits on one board per deck. `side` and `commander` are allowed by the schema but have no UI.
 - **Deck checks** (YGO main 40–60, extra 0–15, copies per TCG banlist) only warn; they never block an edit.
-- **Wishlists** are flat: always `main`, no banlist or size rules, and cached prices only (live lookups would fan out and hit rate limits).
+- **Wishlists** are flat: always `main`, no banlist or size rules, and cached prices only (live lookups for a long one would take several batches).
 - **Store mode** is shown to shop staff. Never display `deck_cards.note` there. Its check-offs live in `sessionStorage` and don't change the wishlist.
-- **YGOPRODeck quirks:** `num`/`offset` return 500s, so results are sliced locally. HTTP 400 means no match. Names with special characters are found through the archetype fallback.
-- **Scryfall quirks:** 404 means no match. `unique=art` keeps alternate-art printings separate. Sort options must match between `MTG_SORT_FIELDS` and `MTG_SORTS`.
+- **YGOPRODeck quirks:** `num`/`offset` return 500s, so results are sliced locally. HTTP 400 means no match. More than 20 requests per second gets our IP blocked for an hour, which breaks YGO search for everyone, so look up several cards with `getYgoByIds`, never one request per card. Names with special characters are found through the archetype fallback.
+- **Scryfall quirks:** 404 means no match. Look up several cards with `getScryfallByIds`: `/cards/collection` takes 75 ids and allows 2 requests per second. `unique=art` keeps alternate-art printings separate. Sort options must match between `MTG_SORT_FIELDS` and `MTG_SORTS`.
 
 ## UI conventions
 
@@ -89,7 +89,7 @@ There is no Supabase CLI or migration runner. `schema.sql` is the source of trut
 - **Errors appear inline.** Next.js hides thrown Server Action messages in production, so actions called from client code return expected errors: wrap them in `defineAction`, return `fail(message)`, and call them with `callAction` inside a `try`/`catch` (`lib/actionResult.ts`). `callAction` throws on a returned error, and calling the action directly is a type error. It throws `LostReplyError` when no reply came back, so the action may have saved; if repeating the action isn't safe, tell the user to check first. Don't wrap `redirect()` in a `try`; it works by throwing. Form actions redirect back with `?error=`. Check the `error` of every Supabase write, since the client returns errors rather than throwing.
 - **Search is submit-driven** on `/search` and in the deck editor (draft vs committed state). `/collection` filters live in the browser over all rows.
 - **View state is mirrored to the URL** so Back restores it. `/collection` uses `history.replaceState` deliberately; a debounced router call loses params when the user taps a card quickly.
-- **Offline is read-only.** Disable anything needing the network with `useOnlineStatus()`.
+- **Offline is read-only.** Disable anything needing the network with `useOnlineStatus()`. Forms in Server Components use `components/SubmitButton.tsx`, which does this and can ask before a delete.
 - **Styling:** Tailwind utilities, `zinc` palette, emerald = owned/done, red = error/missing, amber = offline/wishlist. Dark mode follows the system, so pair colors with `dark:` variants. Pages use `mx-auto w-full max-w-3xl px-4 pb-24 pt-6` (`max-w-5xl` for search); `pb-24` clears the fixed tab bar. Fixed elements need `env(safe-area-inset-*)`.
 - Use `next/image` for card art. Optimization is off in `next.config.ts` to save Vercel quota; new image hosts still go in `remotePatterns`.
 - UI text is English.
@@ -103,7 +103,7 @@ The installed app launches at `/`, whose redirect is never cached. When that req
 ## Code style
 
 - Import across folders with `@/`. Keep feature-specific components in their route folder.
-- `"use server"` files can only export async functions, so put pure logic in `lib/` with a `*.test.ts` beside it. Tests cover pure functions only; there are no component or E2E tests.
+- `"use server"` files can only export async functions, so put pure logic in `lib/` with a `*.test.ts` beside it. Tests cover pure functions, plus API clients with a stubbed `fetch`; there are no component or E2E tests.
 - Comments explain why, often recording a past bug. Read them before simplifying code, and update them when behavior changes.
 - Commits follow `type(scope): summary`, e.g. `fix(collection): …`.
 
@@ -112,7 +112,6 @@ The installed app launches at `/`, whose redirect is never cached. When that req
 Confirmed in the code and not yet fixed. Remove entries as they are resolved.
 
 - `VariantPicker` doesn't disable its controls offline.
-- `fetchYgoBanlist` in `app/decks/[id]/page.tsx` has no timeout.
 - During a Supabase Auth outage, searches show "Unauthorized", as if the user were signed out.
 - Offline, a page opened by tapping a link can be older than the same page opened directly, because the service worker caches the two separately.
 - After signing in, if the browser's HTTP cache is lost, the offline collection shows but its buttons do nothing, because wiping the cache on `/login` also deleted the saved script files.

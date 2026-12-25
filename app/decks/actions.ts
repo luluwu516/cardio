@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
+import { redirect, RedirectType } from "next/navigation";
 
 import { createClient } from "@/lib/supabase/server";
 import { defineAction, fail, type ActionResult } from "@/lib/actionResult";
@@ -91,11 +91,19 @@ export async function renameDeck(formData: FormData) {
     .eq("user_id", user.id);
   // Back to the deck with an inline message instead of the error boundary.
   if (error) {
-    redirect(`/decks/${id}?error=${encodeURIComponent(error.message)}`);
+    redirect(
+      `/decks/${id}?error=${encodeURIComponent(error.message)}`,
+      RedirectType.replace,
+    );
   }
 
   revalidatePath("/decks");
   revalidatePath(`/decks/${id}`);
+  // Drops the ?error= of an earlier failed try, or its message would stay. Only
+  // then: a redirect resets the editor, losing quantities not yet confirmed.
+  if (formData.has("clearError")) {
+    redirect(`/decks/${id}`, RedirectType.replace);
+  }
 }
 
 /**

@@ -3,14 +3,13 @@ import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { BackButton } from "@/components/BackButton";
 import { LoadError } from "@/components/LoadError";
-import { SubmitButton } from "@/components/SubmitButton";
 import { getScryfallByIds } from "@/lib/cards/scryfall";
 import { tcgPlayerSearchUrl } from "@/lib/cards/tcgplayer";
 import { getYgoByIds } from "@/lib/cards/ygoprodeck";
 import { applyAlias } from "@/lib/cards/aliases";
 import type { Game } from "@/lib/cards/types";
-import { deleteDeck, renameDeck } from "../actions";
 import { DeckEditor, type DeckCardDisplay } from "./DeckEditor";
+import { DeleteDeckForm, RenameDeckForm } from "./DeckForms";
 
 interface Deck {
   id: string;
@@ -139,13 +138,10 @@ function DeckLoadError({ message }: { message: string }) {
 
 export default async function DeckEditorPage({
   params,
-  searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ error?: string }>;
 }) {
   const { id } = await params;
-  const { error: renameError } = await searchParams;
   const supabase = await createClient();
 
   // Round-trip 1: just the deck row — everything else fans out from its id/game.
@@ -287,26 +283,7 @@ export default async function DeckEditorPage({
             </span>
           ) : null}
         </div>
-        <form action={renameDeck} className="flex items-center gap-2">
-          <input type="hidden" name="id" value={deck.id} />
-          {renameError ? <input type="hidden" name="clearError" /> : null}
-          <input
-            name="name"
-            defaultValue={deck.name}
-            required
-            maxLength={80}
-            placeholder="Deck name"
-            className="flex-1 rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-base font-medium outline-none focus:border-zinc-500 dark:border-zinc-700 dark:bg-zinc-900"
-          />
-          <SubmitButton className="shrink-0 rounded-md border border-zinc-300 px-3 py-1.5 text-sm font-medium hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800">
-            Save
-          </SubmitButton>
-        </form>
-        {renameError ? (
-          <p className="rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-700 dark:text-red-300">
-            {renameError}
-          </p>
-        ) : null}
+        <RenameDeckForm id={deck.id} name={deck.name} />
       </div>
 
       {wishlistsError !== null ? (
@@ -322,18 +299,11 @@ export default async function DeckEditorPage({
         extraCards={extraCards}
       />
 
-      <form
-        action={deleteDeck}
-        className="mt-8 border-t border-zinc-200 pt-4 dark:border-zinc-800"
-      >
-        <input type="hidden" name="id" value={deck.id} />
-        <SubmitButton
-          confirmText={`Delete the ${deck.is_wishlist ? "wishlist" : "deck"} "${deck.name}"? This can't be undone.`}
-          className="rounded-md border border-red-500/40 px-3 py-1.5 text-sm font-medium text-red-600 hover:bg-red-500/10 dark:text-red-400"
-        >
-          Delete deck
-        </SubmitButton>
-      </form>
+      <DeleteDeckForm
+        id={deck.id}
+        name={deck.name}
+        isWishlist={deck.is_wishlist}
+      />
     </main>
   );
 }

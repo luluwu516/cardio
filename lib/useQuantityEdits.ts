@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 
 import {
+  cancelMessage,
   CONFLICT_MESSAGE,
   stepEdit,
   type QuantityChange,
@@ -24,6 +25,16 @@ export interface QuantityProblem {
   key: string;
   name: string;
   message: string;
+}
+
+/** An unconfirmed change whose card isn't on the screen. */
+export interface HiddenEdit {
+  key: string;
+  name: string;
+  expected: number;
+  target: number;
+  saving: boolean;
+  error: string | null;
 }
 
 /**
@@ -132,6 +143,27 @@ export function useQuantityEdits(quantities: ReadonlyMap<string, number>) {
     return out;
   }
 
+  /** Unconfirmed changes the user can't see. Leaves out cards removed elsewhere:
+   *  those can't be saved, and hiddenProblems reports them. */
+  function hiddenEdits(isShown: (key: string) => boolean) {
+    const out: HiddenEdit[] = [];
+    for (const [key, { name, edit, saving, error }] of Object.entries(entries)) {
+      if (!edit || isShown(key) || isGone(key)) continue;
+      const { expected, target } = edit;
+      out.push({ key, name, expected, target, saving, error });
+    }
+    return out;
+  }
+
+  function cancel(key: string) {
+    setEntries((prev) => {
+      const entry = prev[key];
+      if (!entry?.edit || entry.saving) return prev;
+      const error = cancelMessage(entry.edit);
+      return { ...prev, [key]: { ...entry, edit: null, error } };
+    });
+  }
+
   function dismiss(key: string) {
     const gone = isGone(key);
     setEntries((prev) => {
@@ -142,5 +174,15 @@ export function useQuantityEdits(quantities: ReadonlyMap<string, number>) {
     });
   }
 
-  return { current, view, adjust, confirm, hiddenProblems, dismiss };
+  return {
+    current,
+    view,
+    adjust,
+    confirm,
+    cancel,
+    hasEdits: Object.values(entries).some((entry) => entry.edit),
+    hiddenEdits,
+    hiddenProblems,
+    dismiss,
+  };
 }

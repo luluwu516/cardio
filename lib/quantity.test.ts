@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  cancelMessage,
   isValidChange,
   outcomeWithoutWrite,
   planWrite,
@@ -48,6 +49,15 @@ describe("stepEdit", () => {
       target: 3,
       unsure: true,
     });
+  });
+});
+
+describe("cancelMessage", () => {
+  it("warns only when the change may have been stored", () => {
+    expect(cancelMessage({ expected: 3, target: 4 })).toBeNull();
+    expect(cancelMessage({ expected: 3, target: 4, unsure: true })).toMatch(
+      "may have been saved",
+    );
   });
 });
 

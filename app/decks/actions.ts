@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
 import { createClient } from "@/lib/supabase/server";
+import { defineAction, fail, type ActionResult } from "@/lib/actionResult";
 import { fetchCardRow } from "@/lib/cards/upsert";
 import { boardForCard, computeMissingCards } from "@/lib/cards/deck";
 import type { Game } from "@/lib/cards/types";
@@ -96,13 +97,13 @@ export async function renameDeck(formData: FormData) {
  * increments and caches the card master row if needed; delta < 0 decrements,
  * deleting the row when it hits zero.
  */
-export async function changeDeckCardQuantity(
+export const changeDeckCardQuantity = defineAction(async (
   deckId: string,
   game: Game,
   externalId: string,
   delta: number,
-) {
-  if (!Number.isFinite(delta) || delta === 0) return;
+): Promise<ActionResult> => {
+  if (!Number.isFinite(delta) || delta === 0) return { ok: true, data: null };
 
   const { supabase, user } = await requireUser();
 
@@ -112,9 +113,9 @@ export async function changeDeckCardQuantity(
     .eq("id", deckId)
     .eq("user_id", user.id)
     .maybeSingle();
-  if (deckError) throw new Error(deckError.message);
-  if (!deck) throw new Error("Deck not found");
-  if (deck.game !== game) throw new Error("Card game does not match deck game");
+  if (deckError) return fail(deckError.message);
+  if (!deck) return fail("Deck not found");
+  if (deck.game !== game) return fail("Card game does not match deck game");
 
   // Locate (or create) the master card row.
   const { data: existingCard, error: cardError } = await supabase
@@ -123,18 +124,20 @@ export async function changeDeckCardQuantity(
     .eq("game", game)
     .eq("external_id", externalId)
     .maybeSingle();
-  if (cardError) throw new Error(cardError.message);
+  if (cardError) return fail(cardError.message);
   let cardId = existingCard?.id ?? null;
   let cardType: string | null = existingCard?.type ?? null;
 
   if (!cardId) {
-    if (delta < 0) return;
-    const row = await fetchCardRow(game, externalId);
+    if (delta < 0) return { ok: true, data: null };
+    const fetched = await fetchCardRow(game, externalId);
+    if (!fetched.ok) return fetched;
+    const row = fetched.data;
     // Insert if missing — never update a shared card row (RLS forbids update).
     const { error } = await supabase
       .from("cards")
       .upsert(row, { onConflict: "game,external_id", ignoreDuplicates: true });
-    if (error) throw error;
+    if (error) return fail(error.message);
     // Re-select the id: ignoreDuplicates returns nothing on the race where
     // another client inserted the same new card first.
     const { data: card, error: selError } = await supabase
@@ -143,7 +146,7 @@ export async function changeDeckCardQuantity(
       .eq("game", game)
       .eq("external_id", externalId)
       .single();
-    if (selError) throw selError;
+    if (selError) return fail(selError.message);
     cardId = card.id;
     cardType = row.type;
   }
@@ -158,7 +161,7 @@ export async function changeDeckCardQuantity(
     .eq("deck_id", deckId)
     .eq("card_id", cardId)
     .maybeSingle();
-  if (existingError) throw new Error(existingError.message);
+  if (existingError) return fail(existingError.message);
 
   const board: "main" | "extra" =
     (existing?.board as "main" | "extra" | undefined) ??
@@ -166,8 +169,8 @@ export async function changeDeckCardQuantity(
 
   const newQty = (existing?.quantity ?? 0) + delta;
 
-  // Supabase returns write errors instead of throwing; rethrow so the editor
-  // restores the pending change and shows the failure.
+  // Supabase returns write errors instead of throwing; pass them on so the
+  // editor restores the pending change and shows the failure.
   if (newQty <= 0) {
     if (existing) {
       const { error } = await supabase
@@ -176,7 +179,7 @@ export async function changeDeckCardQuantity(
         .eq("deck_id", deckId)
         .eq("card_id", cardId)
         .eq("board", board);
-      if (error) throw new Error(error.message);
+      if (error) return fail(error.message);
     }
   } else if (existing) {
     const { error } = await supabase
@@ -185,7 +188,7 @@ export async function changeDeckCardQuantity(
       .eq("deck_id", deckId)
       .eq("card_id", cardId)
       .eq("board", board);
-    if (error) throw new Error(error.message);
+    if (error) return fail(error.message);
   } else {
     const { error } = await supabase.from("deck_cards").insert({
       deck_id: deckId,
@@ -193,20 +196,21 @@ export async function changeDeckCardQuantity(
       board,
       quantity: newQty,
     });
-    if (error) throw new Error(error.message);
+    if (error) return fail(error.message);
   }
 
   await touchDeck(supabase, deckId);
   revalidatePath(`/decks/${deckId}`);
-}
+  return { ok: true, data: null };
+});
 
 // Per-item wishlist note (wanted rarity / printing). Keyed by (deck, card);
 // wishlist rows are all on the 'main' board.
-export async function setWishlistNote(
+export const setWishlistNote = defineAction(async (
   deckId: string,
   cardId: string,
   note: string,
-) {
+): Promise<ActionResult> => {
   const { supabase, user } = await requireUser();
 
   // Ownership check via the deck (deck_cards has no user_id of its own).
@@ -216,8 +220,8 @@ export async function setWishlistNote(
     .eq("id", deckId)
     .eq("user_id", user.id)
     .maybeSingle();
-  if (deckError) throw new Error(deckError.message);
-  if (!deck) throw new Error("Deck not found");
+  if (deckError) return fail(deckError.message);
+  if (!deck) return fail("Deck not found");
 
   const trimmed = note.trim().slice(0, NOTE_MAX);
   const { error } = await supabase
@@ -225,30 +229,31 @@ export async function setWishlistNote(
     .update({ note: trimmed || null })
     .eq("deck_id", deckId)
     .eq("card_id", cardId);
-  if (error) throw error;
+  if (error) return fail(error.message);
 
   await touchDeck(supabase, deckId);
   revalidatePath(`/decks/${deckId}`);
-}
+  return { ok: true, data: null };
+});
 
 // ─── Buylist → wishlist ──────────────────────────────────────────────────────
 
 // The still-to-buy cards of a source deck: quantity in the deck beyond what the
 // user owns. Recomputed server-side (never trust a client-sent list). Returns
-// [{ card_id, needed }]. Throws if either read fails: carrying on would report
-// "nothing to buy", or put the whole deck on the wishlist.
+// [{ card_id, needed }], or an error if either read fails: carrying on would
+// report "nothing to buy", or put the whole deck on the wishlist.
 async function missingCardsOf(
   supabase: Awaited<ReturnType<typeof requireUser>>["supabase"],
   userId: string,
   sourceDeckId: string,
-): Promise<Array<{ card_id: string; needed: number }>> {
+): Promise<ActionResult<Array<{ card_id: string; needed: number }>>> {
   const { data: deckCards, error: deckCardsError } = await supabase
     .from("deck_cards")
     .select("card_id, quantity")
     .eq("deck_id", sourceDeckId);
-  if (deckCardsError) throw new Error(deckCardsError.message);
+  if (deckCardsError) return fail(deckCardsError.message);
   const rows = (deckCards ?? []) as Array<{ card_id: string; quantity: number }>;
-  if (rows.length === 0) return [];
+  if (rows.length === 0) return { ok: true, data: [] };
 
   const cardIds = rows.map((r) => r.card_id);
   const { data: owned, error: ownedError } = await supabase
@@ -256,19 +261,22 @@ async function missingCardsOf(
     .select("card_id, quantity")
     .eq("user_id", userId)
     .in("card_id", cardIds);
-  if (ownedError) throw new Error(ownedError.message);
+  if (ownedError) return fail(ownedError.message);
 
-  return computeMissingCards(
-    rows,
-    (owned ?? []) as Array<{ card_id: string; quantity: number }>,
-  );
+  return {
+    ok: true,
+    data: computeMissingCards(
+      rows,
+      (owned ?? []) as Array<{ card_id: string; quantity: number }>,
+    ),
+  };
 }
 
 // Create a fresh wishlist from a deck's missing cards and return its id so the
 // caller can navigate to it (in Store mode).
-export async function createWishlistFromDeck(
+export const createWishlistFromDeck = defineAction(async (
   sourceDeckId: string,
-): Promise<string> {
+): Promise<ActionResult<string>> => {
   const { supabase, user } = await requireUser();
 
   const { data: src, error: srcError } = await supabase
@@ -277,11 +285,13 @@ export async function createWishlistFromDeck(
     .eq("id", sourceDeckId)
     .eq("user_id", user.id)
     .maybeSingle();
-  if (srcError) throw new Error(srcError.message);
-  if (!src) throw new Error("Deck not found");
+  if (srcError) return fail(srcError.message);
+  if (!src) return fail("Deck not found");
 
-  const missing = await missingCardsOf(supabase, user.id, sourceDeckId);
-  if (missing.length === 0) throw new Error("Nothing to buy — you own it all.");
+  const result = await missingCardsOf(supabase, user.id, sourceDeckId);
+  if (!result.ok) return result;
+  const missing = result.data;
+  if (missing.length === 0) return fail("Nothing to buy — you own it all.");
 
   const { data: wl, error: wlError } = await supabase
     .from("decks")
@@ -293,7 +303,7 @@ export async function createWishlistFromDeck(
     })
     .select("id")
     .single();
-  if (wlError) throw wlError;
+  if (wlError) return fail(wlError.message);
 
   const { error: insError } = await supabase.from("deck_cards").insert(
     missing.map((m) => ({
@@ -306,18 +316,18 @@ export async function createWishlistFromDeck(
   if (insError) {
     // Don't leave an empty wishlist behind; its deck_cards cascade.
     await supabase.from("decks").delete().eq("id", wl.id).eq("user_id", user.id);
-    throw new Error(insError.message);
+    return fail(insError.message);
   }
 
   revalidatePath("/decks");
-  return wl.id;
-}
+  return { ok: true, data: wl.id };
+});
 
 // Merge a deck's missing cards into an existing wishlist (increment quantities).
-export async function addMissingToWishlist(
+export const addMissingToWishlist = defineAction(async (
   sourceDeckId: string,
   targetWishlistId: string,
-): Promise<string> {
+): Promise<ActionResult<string>> => {
   const { supabase, user } = await requireUser();
 
   const { data: target, error: targetError } = await supabase
@@ -326,11 +336,13 @@ export async function addMissingToWishlist(
     .eq("id", targetWishlistId)
     .eq("user_id", user.id)
     .maybeSingle();
-  if (targetError) throw new Error(targetError.message);
-  if (!target || !target.is_wishlist) throw new Error("Wishlist not found");
+  if (targetError) return fail(targetError.message);
+  if (!target || !target.is_wishlist) return fail("Wishlist not found");
 
-  const missing = await missingCardsOf(supabase, user.id, sourceDeckId);
-  if (missing.length === 0) throw new Error("Nothing to buy — you own it all.");
+  const result = await missingCardsOf(supabase, user.id, sourceDeckId);
+  if (!result.ok) return result;
+  const missing = result.data;
+  if (missing.length === 0) return fail("Nothing to buy — you own it all.");
 
   // Read current quantities so we can increment (deck_cards has no upsert-add).
   const cardIds = missing.map((m) => m.card_id);
@@ -341,7 +353,7 @@ export async function addMissingToWishlist(
     .in("card_id", cardIds);
   // Treating a failed read as 0 would overwrite the wishlist's quantities with
   // smaller ones.
-  if (existingError) throw new Error(existingError.message);
+  if (existingError) return fail(existingError.message);
   const curByCard = new Map<string, number>();
   for (const e of (existing ?? []) as Array<{ card_id: string; quantity: number }>) {
     curByCard.set(e.card_id, e.quantity);
@@ -356,12 +368,12 @@ export async function addMissingToWishlist(
   const { error } = await supabase
     .from("deck_cards")
     .upsert(rows, { onConflict: "deck_id,card_id,board" });
-  if (error) throw error;
+  if (error) return fail(error.message);
 
   await touchDeck(supabase, targetWishlistId);
   revalidatePath(`/decks/${targetWishlistId}`);
-  return targetWishlistId;
-}
+  return { ok: true, data: targetWishlistId };
+});
 
 export async function deleteDeck(formData: FormData) {
   const id = String(formData.get("id") ?? "");

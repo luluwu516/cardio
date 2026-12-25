@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
 import { createClient } from "@/lib/supabase/server";
+import { defineAction, fail, type ActionResult } from "@/lib/actionResult";
 import { csvEscape } from "@/lib/csv";
 import {
   pickMtgColors,
@@ -65,7 +66,9 @@ interface BackupJoin {
   } | null;
 }
 
-export async function exportCollectionBackup(): Promise<string> {
+export const exportCollectionBackup = defineAction(async (): Promise<
+  ActionResult<string>
+> => {
   const { supabase, user } = await requireUser();
 
   const lines: string[] = [BACKUP_HEADER.join(",")];
@@ -78,7 +81,7 @@ export async function exportCollectionBackup(): Promise<string> {
       .eq("user_id", user.id)
       .order("id", { ascending: true })
       .range(from, from + FETCH_CHUNK - 1);
-    if (error) throw new Error(error.message);
+    if (error) return fail(error.message);
 
     const chunk = (data ?? []) as unknown as BackupJoin[];
     for (const row of chunk) {
@@ -105,8 +108,8 @@ export async function exportCollectionBackup(): Promise<string> {
     if (chunk.length < FETCH_CHUNK) break;
   }
 
-  return lines.join("\n");
-}
+  return { ok: true, data: lines.join("\n") };
+});
 
 // ─── Restore import ──────────────────────────────────────────────────────────
 
@@ -135,9 +138,9 @@ export interface ImportResult {
   skipped: number;
 }
 
-export async function importCollectionBackup(
+export const importCollectionBackup = defineAction(async (
   rows: ImportRow[],
-): Promise<ImportResult> {
+): Promise<ActionResult<ImportResult>> => {
   const { supabase, user } = await requireUser();
 
   // 1. Rebuild the shared `cards` cache (deduped by game+external_id) straight
@@ -200,7 +203,7 @@ export async function importCollectionBackup(
         onConflict: "game,external_id",
         ignoreDuplicates: true,
       });
-    if (upsertError) throw new Error(upsertError.message);
+    if (upsertError) return fail(upsertError.message);
 
     // Resolve ids for every card in the batch — both freshly inserted and
     // pre-existing (ignoreDuplicates doesn't return the skipped rows). Keyed by
@@ -211,7 +214,7 @@ export async function importCollectionBackup(
       .from("cards")
       .select("id, game, external_id")
       .in("external_id", externalIds);
-    if (error) throw new Error(error.message);
+    if (error) return fail(error.message);
     for (const c of (data ?? []) as Array<{
       id: string;
       game: string;
@@ -255,14 +258,22 @@ export async function importCollectionBackup(
     const { error } = await supabase
       .from("user_cards")
       .upsert([...ucByKey.values()], { onConflict: "user_id,card_id,variant" });
-    if (error) throw new Error(error.message);
+    if (error) return fail(error.message);
   }
 
-  return { cards: cardByKey.size, entries: ucByKey.size, skipped };
-}
+  return {
+    ok: true,
+    data: { cards: cardByKey.size, entries: ucByKey.size, skipped },
+  };
+});
 
-export async function changeQuantity(id: string, delta: number) {
-  if (!id || !Number.isFinite(delta) || delta === 0) return;
+export const changeQuantity = defineAction(async (
+  id: string,
+  delta: number,
+): Promise<ActionResult> => {
+  if (!id || !Number.isFinite(delta) || delta === 0) {
+    return { ok: true, data: null };
+  }
 
   const { supabase, user } = await requireUser();
 
@@ -274,10 +285,10 @@ export async function changeQuantity(id: string, delta: number) {
     .maybeSingle();
   // Surface failures instead of silently no-oping. CollectionItem clears its
   // pending delta optimistically before calling this, so a quiet `return`
-  // makes the change vanish from the screen with no explanation. Throwing lets
+  // makes the change vanish from the screen with no explanation. An error lets
   // the client restore the delta and show the message.
-  if (error) throw new Error(error.message);
-  if (!row) throw new Error("This card is no longer in your collection.");
+  if (error) return fail(error.message);
+  if (!row) return fail("This card is no longer in your collection.");
 
   const next = row.quantity + delta;
   const { error: writeError } =
@@ -287,8 +298,9 @@ export async function changeQuantity(id: string, delta: number) {
           .from("user_cards")
           .update({ quantity: next })
           .eq("id", id);
-  if (writeError) throw new Error(writeError.message);
+  if (writeError) return fail(writeError.message);
 
   revalidatePath("/collection");
   revalidatePath("/cards", "layout");
-}
+  return { ok: true, data: null };
+});

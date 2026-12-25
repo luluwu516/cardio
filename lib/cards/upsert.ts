@@ -15,6 +15,7 @@ import {
   pickYgoRace,
 } from "./rawFields";
 import type { Game } from "./types";
+import { fail, type ActionResult } from "@/lib/actionResult";
 
 export interface CardRow {
   game: Game;
@@ -77,13 +78,16 @@ export function ygoRow(c: YgoCard): CardRow {
 export async function fetchCardRow(
   game: Game,
   externalId: string,
-): Promise<CardRow> {
-  if (game === "MTG") {
-    const c = await getScryfallById(externalId);
-    if (!c) throw new Error("MTG card not found");
-    return mtgRow(c);
+): Promise<ActionResult<CardRow>> {
+  try {
+    if (game === "MTG") {
+      const c = await getScryfallById(externalId);
+      return c ? { ok: true, data: mtgRow(c) } : fail("MTG card not found");
+    }
+    const c = await getYgoById(externalId);
+    return c ? { ok: true, data: ygoRow(c) } : fail("YGO card not found");
+  } catch (e) {
+    // The card API failed or timed out.
+    return fail((e as Error).message);
   }
-  const c = await getYgoById(externalId);
-  if (!c) throw new Error("YGO card not found");
-  return ygoRow(c);
 }

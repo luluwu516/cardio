@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useState, useTransition } from "react";
 
+import { callAction } from "@/lib/actionResult";
 import { useOnlineStatus } from "@/lib/useOnlineStatus";
 import { changeQuantity } from "./actions";
 import type { CollectionRow } from "./types";
@@ -45,7 +46,7 @@ export function CollectionItem({ row }: { row: CollectionRow }) {
     setDelta(0);
     startTransition(async () => {
       try {
-        await changeQuantity(row.id, submitted);
+        await callAction(changeQuantity, row.id, submitted);
       } catch (e) {
         setDelta(submitted);
         setError((e as Error).message);

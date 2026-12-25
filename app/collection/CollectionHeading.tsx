@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
+import { callAction } from "@/lib/actionResult";
 import { parseCsv } from "@/lib/csv";
 import { useOnlineStatus } from "@/lib/useOnlineStatus";
 import {
@@ -113,7 +114,10 @@ export function CollectionHeading() {
       if (rows.length === 0) throw new Error("No rows found in the file.");
       const total: ImportResult = { cards: 0, entries: 0, skipped: 0 };
       for (let i = 0; i < rows.length; i += IMPORT_BATCH) {
-        const res = await importCollectionBackup(rows.slice(i, i + IMPORT_BATCH));
+        const res = await callAction(
+          importCollectionBackup,
+          rows.slice(i, i + IMPORT_BATCH),
+        );
         total.cards += res.cards;
         total.entries += res.entries;
         total.skipped += res.skipped;

@@ -42,7 +42,7 @@ supabase/schema.sql       Entire database schema
 ## Architecture
 
 - **Reads:** Server Components query Supabase directly. **Writes:** Server Actions in each feature's `actions.ts`, which check the user, write, then `revalidatePath`. **Route Handlers** exist for searches the browser triggers, plus health.
-- **Auth:** `proxy.ts` refreshes the session on every matched request and redirects signed-out page requests to `/login`. If Supabase Auth itself fails (no status, 429, 5xx, or no answer within 5 seconds), pages get a 503 and `/api/*` a 401 straight from the proxy, and the session cookies are kept. It treats all of `/api/*` as public, so **every new route handler must check auth itself** and return a JSON 401. The matcher skips `/manifest.webmanifest` and `/sw.js`, which must load without a session, and image files at the root of `public/` only. Put new images there, not in subfolders.
+- **Auth:** `proxy.ts` refreshes the session on every matched request and redirects signed-out page requests to `/login`. If Supabase Auth itself fails (no status, 429, 5xx, or no answer within 5 seconds), pages get a 503 and `/api/*` a 401 straight from the proxy, and the session cookies are kept. It treats all of `/api/*` as public, so **every new route handler must check auth itself** and return a JSON 401. Server Action requests also pass through without a session, so **every action must check the user itself** and `redirect("/login")`; a redirect from the proxy would hand the action the login page's HTML. The matcher skips `/manifest.webmanifest` and `/sw.js`, which must load without a session, and image files at the root of `public/` only. Put new images there, not in subfolders.
 - The proxy passes the display name to `TopBar` and the login page in the `x-cardio-user-name` header (URL-encoded, since headers are Latin-1 only; any inbound copy is stripped), which avoids a second auth call per page.
 - **External APIs:** YGOPRODeck (YGO) and Scryfall (MTG), called only from the server. Clients live in `lib/cards/ygoprodeck.ts` and `lib/cards/scryfall.ts`. Give every upstream fetch `AbortSignal.timeout(8000)` and a `next.revalidate`.
 
@@ -86,7 +86,7 @@ There is no Supabase CLI or migration runner. `schema.sql` is the source of trut
 ## UI conventions
 
 - **Quantity edits are staged:** −/+ changes a local delta and only Confirm writes. On failure, keep or restore the delta and show the error.
-- **Errors appear inline.** Actions called from client code throw and the caller catches; form actions redirect back with `?error=`. Check the `error` of every Supabase write, since the client returns errors rather than throwing.
+- **Errors appear inline.** Next.js hides thrown Server Action messages in production, so actions called from client code return expected errors: wrap them in `defineAction`, return `fail(message)`, and call them with `callAction` inside a `try`/`catch` (`lib/actionResult.ts`). `callAction` throws on a returned error, and calling the action directly is a type error. Don't wrap `redirect()` in a `try`; it works by throwing. Form actions redirect back with `?error=`. Check the `error` of every Supabase write, since the client returns errors rather than throwing.
 - **Search is submit-driven** on `/search` and in the deck editor (draft vs committed state). `/collection` filters live in the browser over all rows.
 - **View state is mirrored to the URL** so Back restores it. `/collection` uses `history.replaceState` deliberately; a debounced router call loses params when the user taps a card quickly.
 - **Offline is read-only.** Disable anything needing the network with `useOnlineStatus()`.
@@ -117,5 +117,4 @@ Confirmed in the code and not yet fixed. Remove entries as they are resolved.
 - Offline, a page opened by tapping a link can be older than the same page opened directly, because the service worker caches the two separately.
 - After signing in, if the browser's HTTP cache is lost, the offline collection shows but its buttons do nothing, because wiping the cache on `/login` also deleted the saved script files.
 - Opening `/login` during an outage still wipes the offline collection, and nothing tells the user when a page comes from the offline cache because of a 503.
-- Next.js hides thrown Server Action messages in production, so inline errors from client-called actions show generic text there (the real message appears only in dev). Showing the real text means returning the error instead of throwing it.
 - When a read fails, the page shows the raw error text, e.g. "fetch failed", instead of a message the user can act on.

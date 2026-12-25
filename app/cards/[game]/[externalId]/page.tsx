@@ -14,6 +14,7 @@ import { pickMtgColors, pickSetInfo } from "@/lib/cards/rawFields";
 import { tcgPlayerSearchUrl } from "@/lib/cards/tcgplayer";
 import { isGame, type Game } from "@/lib/cards/types";
 import { BackButton } from "@/components/BackButton";
+import { LoadError } from "@/components/LoadError";
 import { InlineSymbols } from "@/components/ManaSymbols";
 import { VariantPicker } from "./VariantPicker";
 
@@ -52,12 +53,15 @@ async function loadFromCards(
   game: Game,
   externalId: string,
 ): Promise<CardDetail | null> {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("cards")
     .select("*")
     .eq("game", game)
     .eq("external_id", externalId)
     .maybeSingle();
+  // Not the same as "not cached yet": falling back to the card API would show an
+  // owned card as not owned.
+  if (error) throw new Error(error.message);
   if (!data) return null;
   const raw = (data.raw ?? {}) as Record<string, unknown>;
   const setInfo = pickSetInfo(game, raw);
@@ -99,7 +103,7 @@ async function loadFromExternal(
   externalId: string,
 ): Promise<CardDetail | null> {
   if (game === "MTG") {
-    const c = await getScryfallById(externalId).catch(() => null);
+    const c = await getScryfallById(externalId);
     if (!c) return null;
     const displayName = applyAlias("MTG", c.id, c.name);
     return {
@@ -125,7 +129,7 @@ async function loadFromExternal(
       variants: mtgVariantsFromRaw(c),
     };
   }
-  const c = await getYgoById(externalId).catch(() => null);
+  const c = await getYgoById(externalId);
   if (!c) return null;
   const ygoSetName = c.card_sets?.[0]?.set_name ?? null;
   const displayName = applyAlias("YGO", String(c.id), c.name);
@@ -153,6 +157,18 @@ async function loadFromExternal(
   };
 }
 
+// A failed read must not look like a missing card or like owning zero copies.
+function CardLoadError({ message }: { message: string }) {
+  return (
+    <main className="mx-auto w-full max-w-2xl px-4 pb-24 pt-6">
+      <div className="mb-4">
+        <BackButton />
+      </div>
+      <LoadError>{message}</LoadError>
+    </main>
+  );
+}
+
 interface OwnedRow {
   quantity: number;
   variant: string;
@@ -173,11 +189,23 @@ export default async function CardDetailPage({
   const supabase = await createClient();
   const {
     data: { user },
+    error: userError,
   } = await supabase.auth.getUser();
+  // The proxy only lets signed-in users through, so this is a failed lookup.
+  // supabase-js gives no useful text for it (the message is "{}" on a 5xx).
+  if (userError) {
+    return (
+      <CardLoadError message="Couldn't check your sign-in. Please try again in a few minutes." />
+    );
+  }
 
-  let detail = await loadFromCards(supabase, game, externalId);
-  if (!detail) {
-    detail = await loadFromExternal(game, externalId);
+  let detail: CardDetail | null;
+  try {
+    detail =
+      (await loadFromCards(supabase, game, externalId)) ??
+      (await loadFromExternal(game, externalId));
+  } catch (e) {
+    return <CardLoadError message={(e as Error).message} />;
   }
   if (!detail) notFound();
 
@@ -190,11 +218,12 @@ export default async function CardDetailPage({
   if (user && detail.internal_id) {
     // RLS already restricts user_cards to the current user, but the explicit
     // filter is cheap insurance and reads clearly at the call site.
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from("user_cards")
       .select("quantity, variant")
       .eq("card_id", detail.internal_id)
       .eq("user_id", user.id);
+    if (error) return <CardLoadError message={error.message} />;
     for (const row of (data ?? []) as OwnedRow[]) {
       ownedByVariant[row.variant] = (ownedByVariant[row.variant] ?? 0) + row.quantity;
     }

@@ -12,7 +12,8 @@
 //   - static build assets (/_next/static/*, immutable + hashed) → cache-first
 //   - page documents + RSC payloads                             → network-first,
 //     falling back to the cache when offline or when the server answers 503
-//     (the proxy does that while Supabase is down)
+//     (the proxy does that while Supabase is down). Each page keeps one HTML
+//     copy, whatever its query string: see savePage() and latestPage()
 //   - "/" in those same cases                                   → redirect to
 //     /collection, which "/" does online too. Installed apps launch at "/", and
 //     a redirect is never cached.
@@ -126,10 +127,48 @@ async function cacheFirst(req) {
   }
 }
 
-// Reads its own copy of the response, so the page isn't held up.
+// Reads its own copy of the response, so the page isn't held up. Returns whether
+// the response was saved.
 async function cachePage(cache, req, res) {
   const text = await res.clone().text();
-  if (!text.includes(DO_NOT_CACHE)) await cache.put(req, res);
+  if (text.includes(DO_NOT_CACHE)) return false;
+  await cache.put(req, res);
+  return true;
+}
+
+function isHtml(res) {
+  return (res.headers.get("Content-Type") ?? "").startsWith("text/html");
+}
+
+// Every saved HTML copy of the page at `url`, ignoring the query string. Older
+// versions of this worker saved one copy per full URL, so there can be several.
+async function savedPages(cache, url) {
+  const keys = await cache.keys(url, { ignoreSearch: true });
+  const pages = await Promise.all(
+    keys.map(async (key) => ({ key, res: await cache.match(key) })),
+  );
+  return pages.filter(({ res }) => res && isHtml(res));
+}
+
+// Saves a page's HTML without its query string, so the next visit replaces this
+// copy however the page was opened. Copies left by older versions are deleted,
+// but only once the new one is stored.
+async function savePage(cache, url, res) {
+  const { origin, pathname } = new URL(url, self.location.origin);
+  const pageUrl = origin + pathname;
+  if (!(await cachePage(cache, pageUrl, res))) return;
+  for (const { key } of await savedPages(cache, pageUrl)) {
+    if (key.url !== pageUrl) await cache.delete(key);
+  }
+}
+
+// The most recently saved HTML copy. Compares the server's Date header rather
+// than trusting the order in which the browser lists cached entries.
+async function latestPage(cache, url) {
+  const savedAt = ({ res }) => Date.parse(res.headers.get("Date")) || 0;
+  const pages = await savedPages(cache, url);
+  if (pages.length === 0) return undefined;
+  return pages.reduce((a, b) => (savedAt(b) >= savedAt(a) ? b : a)).res;
 }
 
 // The latest write of the /collection HTML. The page can send its message while
@@ -145,7 +184,7 @@ function saveCollection() {
     if (await cache.match(HOME, { ignoreSearch: true })) return;
     // "manual" so a redirect to /login isn't followed and saved as /collection.
     const res = await fetch(HOME, { redirect: "manual" });
-    if (res.ok) await cachePage(cache, HOME, res);
+    if (res.ok) await savePage(cache, HOME, res);
   });
   // Failing only means no offline copy yet; the next visit tries again.
   return collectionWrite.catch(() => {});
@@ -156,23 +195,29 @@ async function networkFirst(event) {
   const { pathname } = new URL(req.url);
   const isPage = req.mode === "navigate";
   const cache = await caches.open(CACHE);
+  // `ignoreSearch` so a cached page still matches when Next appends a per-build
+  // `?_rsc=` hash to the client-navigation request.
+  const fromCache = async () =>
+    (isPage && (await latestPage(cache, req.url))) ||
+    cache.match(req, { ignoreSearch: true });
   try {
     const res = await fetch(req);
     if (res.ok) {
-      const write = cachePage(cache, req, res.clone());
+      const write =
+        isPage && isHtml(res)
+          ? savePage(cache, req.url, res.clone())
+          : cachePage(cache, req, res.clone());
       event.waitUntil(write);
       if (isPage && pathname === HOME) collectionWrite = write;
     }
     if (res.status === 503) {
       if (isPage && pathname === "/") return Response.redirect(HOME);
-      return (await cache.match(req, { ignoreSearch: true })) ?? res;
+      return (await fromCache()) ?? res;
     }
     return res;
   } catch {
     if (isPage && pathname === "/") return Response.redirect(HOME);
-    // `ignoreSearch` so a cached page still matches when Next appends a
-    // per-build `?_rsc=` hash to the client-navigation request.
-    const cached = await cache.match(req, { ignoreSearch: true });
+    const cached = await fromCache();
     if (cached) return cached;
     if (isPage) return offlineResponse();
     return Response.error();

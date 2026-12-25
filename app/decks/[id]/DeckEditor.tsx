@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 
 import { callAction, LostReplyError } from "@/lib/actionResult";
 import { DECK_NOTE_MAX, MAY_BE_SAVED_MESSAGE } from "@/lib/cards/deck";
@@ -119,7 +120,20 @@ export function DeckEditor({
   useEffect(() => {
     saveNotes.current = notes.saveAll;
   });
-  useEffect(() => () => saveNotes.current(), []);
+  useEffect(() => {
+    // The only warning before the app is closed or the page is left for good.
+    function onHide() {
+      if (document.visibilityState !== "hidden" || !navigator.onLine) return;
+      // Mark the drafts as sent right away, so a blur or unmount that follows
+      // doesn't send them again.
+      flushSync(() => saveNotes.current());
+    }
+    document.addEventListener("visibilitychange", onHide);
+    return () => {
+      document.removeEventListener("visibilitychange", onHide);
+      saveNotes.current();
+    };
+  }, []);
 
   const missingRows: MissingRow[] = [...mainCards, ...extraCards]
     .map((c) => {

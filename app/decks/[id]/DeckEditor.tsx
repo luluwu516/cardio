@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 
 import { callAction, LostReplyError } from "@/lib/actionResult";
+import { MAY_BE_SAVED_MESSAGE } from "@/lib/cards/deck";
 import type { Game, SearchHit } from "@/lib/cards/types";
 import { SearchInput } from "@/components/SearchInput";
 import { useOnlineStatus } from "@/lib/useOnlineStatus";
@@ -168,11 +169,8 @@ export function DeckEditor({
       const targetId = await run();
       router.push(`/decks/${targetId}`);
     } catch (e) {
-      // Sending this again would add the cards twice or make a second wishlist.
       setError(
-        e instanceof LostReplyError
-          ? "The cards may already be saved. Check your wishlists before trying again."
-          : (e as Error).message,
+        e instanceof LostReplyError ? MAY_BE_SAVED_MESSAGE : (e as Error).message,
       );
     } finally {
       setWlBusy(false);

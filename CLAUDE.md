@@ -96,7 +96,7 @@ There is no Supabase CLI or migration runner. `schema.sql` is the source of trut
 
 ## Service worker
 
-Registered in production builds only; test it with `next build && next start` or a deployment. Pages and RSC payloads are network-first and fall back to the cache offline or on a 503, `/_next/static` is cache-first, and `/api`, `/auth` and non-GET requests are never cached. Bump `CACHE` only when the format of the cached content changes, since a new name deletes the offline collection on users' devices. Keep the `cardio-offline` prefix: `ClearOfflineCache` uses it to wipe cached private pages on `/login`.
+Registered in production builds only; test it with `next build && next start` or a deployment. Pages and RSC payloads are network-first and fall back to the cache offline or on a 503, `/_next/static` is cache-first, and `/api`, `/auth` and non-GET requests are never cached. A page that shows a failed query must put `data-offline-skip` on the message, or the error replaces the user's offline copy. Bump `CACHE` only when the format of the cached content changes, since a new name deletes the offline collection on users' devices. Keep the `cardio-offline` prefix: `ClearOfflineCache` uses it to wipe cached private pages on `/login`.
 
 ## Code style
 

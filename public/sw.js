@@ -24,6 +24,11 @@
 // the offline collection from every device on the next activate.
 const CACHE = "cardio-offline-v1";
 
+// Pages put this attribute on the message they show when a query fails. They
+// still answer 200 (loading.tsx has already started the stream), so this is the
+// only way to tell that a page must not replace a good cached copy.
+const DO_NOT_CACHE = "data-offline-skip";
+
 const OFFLINE_HTML = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -83,7 +88,7 @@ self.addEventListener("fetch", (event) => {
   const isRsc =
     req.headers.get("RSC") === "1" || url.searchParams.has("_rsc");
   if (req.mode === "navigate" || isRsc) {
-    event.respondWith(networkFirst(req));
+    event.respondWith(networkFirst(event));
     return;
   }
 
@@ -105,11 +110,18 @@ async function cacheFirst(req) {
   }
 }
 
-async function networkFirst(req) {
+// Reads its own copy of the response, so the page isn't held up.
+async function cachePage(cache, req, res) {
+  const text = await res.clone().text();
+  if (!text.includes(DO_NOT_CACHE)) await cache.put(req, res);
+}
+
+async function networkFirst(event) {
+  const req = event.request;
   const cache = await caches.open(CACHE);
   try {
     const res = await fetch(req);
-    if (res && res.ok) cache.put(req, res.clone());
+    if (res.ok) event.waitUntil(cachePage(cache, req, res.clone()));
     if (res.status === 503) {
       return (await cache.match(req, { ignoreSearch: true })) ?? res;
     }

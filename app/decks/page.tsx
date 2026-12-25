@@ -78,7 +78,12 @@ export default async function DecksPage({
       </form>
 
       {errorMsg ? (
-        <p className="mb-3 rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-700 dark:text-red-300">
+        // data-offline-skip: public/sw.js won't cache a page containing it. Only
+        // for a failed read; after a failed create the list itself is fine.
+        <p
+          {...(error ? { "data-offline-skip": true } : {})}
+          className="mb-3 rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-700 dark:text-red-300"
+        >
           {errorMsg}
         </p>
       ) : null}

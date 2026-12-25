@@ -69,6 +69,13 @@ export async function updateSession(request: NextRequest) {
   const isApi = path.startsWith("/api/");
   const isPublic = isApi || PUBLIC_PATHS.some((p) => path.startsWith(p));
 
+  // Actions called from client code. The browser would follow a redirect sent from
+  // here and give the action the login page's HTML, so the user would only see
+  // "An unexpected response was received". Let the action run instead: it checks
+  // the user itself and redirects in a way Next's client understands.
+  const isAction =
+    request.method === "POST" && request.headers.has("next-action");
+
   // supabase-js drops the session when a token refresh gets a 429. Don't pass
   // that on: the refresh token is still good once the outage ends. A refresh
   // that succeeded has non-empty values (plus blanks for stale chunks) and must
@@ -93,7 +100,7 @@ export async function updateSession(request: NextRequest) {
       "cardIO can't reach its database right now. Please try again in a few minutes.",
       { status: 503, headers: { "Cache-Control": "no-store" } },
     );
-  } else if (!user && !isPublic) {
+  } else if (!user && !isPublic && !isAction) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
     response = NextResponse.redirect(url);

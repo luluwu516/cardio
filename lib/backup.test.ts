@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   addResults,
   buildBackup,
+  cardFromRow,
   hasCardData,
   importBatches,
   importedText,
@@ -283,5 +284,41 @@ describe("import messages", () => {
     expect(text).toContain("Skipped 2 rows with a missing or invalid");
     expect(text).toContain("Skipped 3 deck rows with missing or invalid");
     expect(text).toContain("Skipped 1 deck row: the deck belongs to another");
+  });
+});
+
+describe("cardFromRow", () => {
+  const faces = [
+    { type_line: "Creature", mana_cost: "{U}", oracle_text: "Look.", colors: ["U"] },
+    { type_line: "Creature", mana_cost: "", oracle_text: "Flying", colors: ["U"] },
+  ];
+  const delver = { ...row, game: "MTG", raw: { card_faces: faces } };
+
+  it.each([null, ""])("fills blank (%j) MTG columns from raw", (blank) => {
+    expect(
+      cardFromRow({ ...delver, type: blank, mana_cost: blank, description: blank }),
+    ).toMatchObject({
+      type: "Creature // Creature",
+      mana_cost: "{U}",
+      description: "Look.\n//\nFlying",
+      colors: ["U"],
+    });
+  });
+
+  it("keeps values that are in the file", () => {
+    expect(
+      cardFromRow({ ...delver, type: "T", mana_cost: "{1}", description: "D" }),
+    ).toMatchObject({ type: "T", mana_cost: "{1}", description: "D" });
+  });
+
+  it("leaves blank YGO columns blank", () => {
+    expect(
+      cardFromRow({ ...row, type: null, mana_cost: null, description: null, raw: { card_faces: faces } }),
+    ).toMatchObject({ type: null, mana_cost: null, description: null, colors: null });
+  });
+
+  it("refuses a row without card data", () => {
+    expect(cardFromRow({ ...delver, raw: null })).toBeNull();
+    expect(cardFromRow({ ...delver, external_id: "" })).toBeNull();
   });
 });

@@ -3,6 +3,13 @@
 
 import { DECK_NAME_MAX, DECK_NOTE_MAX, limitText } from "./cards/deck";
 import { csvEscape, parseCsv } from "./csv";
+import {
+  pickMtgFields,
+  pickSetName,
+  pickYgoLevel,
+  pickYgoRace,
+} from "./cards/rawFields";
+import type { CardRow } from "./cards/upsert";
 
 // Full self-contained backup of the user's collection, decks and wishlists.
 // Carries the entire cards row (including `raw`), so a restore can rebuild every
@@ -222,6 +229,36 @@ export function hasCardData(row: ImportRow): boolean {
     !Array.isArray(raw) &&
     Object.keys(raw).length > 0
   );
+}
+
+/** The `cards` row a backup row creates, or null when it doesn't hold enough. */
+export function cardFromRow(
+  row: ImportRow,
+): (Omit<CardRow, "raw"> & { raw: unknown }) | null {
+  const { game, raw } = row;
+  if ((game !== "YGO" && game !== "MTG") || !row.external_id || !hasCardData(row))
+    return null;
+  // Backups made before double-faced cards were read correctly have these
+  // columns blank, but their `raw` is complete.
+  const mtg = game === "MTG" ? pickMtgFields(raw) : null;
+  return {
+    game,
+    external_id: row.external_id,
+    name: row.name,
+    type: row.type || (mtg?.type ?? null),
+    frame_type: row.frame_type,
+    description: row.description || (mtg?.description ?? null),
+    image_url: row.image_url,
+    mana_cost: row.mana_cost || (mtg?.mana_cost ?? null),
+    attribute: row.attribute,
+    // Not in the file. Derived like the insert path does, so imported cards sort
+    // and filter correctly.
+    set_name: pickSetName(game, raw),
+    race: game === "YGO" ? pickYgoRace(raw) : null,
+    level: game === "YGO" ? pickYgoLevel(raw) : null,
+    colors: mtg?.colors ?? null,
+    raw,
+  };
 }
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;

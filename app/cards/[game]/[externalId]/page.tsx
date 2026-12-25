@@ -3,15 +3,16 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { createClient } from "@/lib/supabase/server";
-import { getScryfallById, scryfallImage } from "@/lib/cards/scryfall";
+import { getScryfallById } from "@/lib/cards/scryfall";
 import { getYgoById, ygoImage } from "@/lib/cards/ygoprodeck";
 import {
   mtgVariantsFromRaw,
   ygoVariantsFromRaw,
 } from "@/lib/cards/variants";
 import { applyAlias } from "@/lib/cards/aliases";
-import { pickMtgColors, pickSetInfo } from "@/lib/cards/rawFields";
+import { pickMtgFields, pickSetInfo } from "@/lib/cards/rawFields";
 import { tcgPlayerSearchUrl } from "@/lib/cards/tcgplayer";
+import { mtgRow } from "@/lib/cards/upsert";
 import { isGame, type Game } from "@/lib/cards/types";
 import { BackButton } from "@/components/BackButton";
 import { LoadError } from "@/components/LoadError";
@@ -79,7 +80,7 @@ async function loadFromCards(
     description: data.description,
     image_url: data.image_url,
     mana_cost: data.mana_cost,
-    colors: game === "MTG" ? pickMtgColors(raw) : null,
+    colors: game === "MTG" ? pickMtgFields(raw).colors : null,
     attribute: data.attribute,
     atk: typeof raw.atk === "number" ? (raw.atk as number) : null,
     def: typeof raw.def === "number" ? (raw.def as number) : null,
@@ -106,16 +107,18 @@ async function loadFromExternal(
     const c = await getScryfallById(externalId);
     if (!c) return null;
     const displayName = applyAlias("MTG", c.id, c.name);
+    // The same values the card gets once it is cached.
+    const row = mtgRow(c);
     return {
       internal_id: null,
       game,
       external_id: c.id,
       name: displayName,
-      type: c.type_line ?? null,
-      description: c.oracle_text ?? null,
-      image_url: scryfallImage(c),
-      mana_cost: c.mana_cost ?? null,
-      colors: c.colors ?? [],
+      type: row.type,
+      description: row.description,
+      image_url: row.image_url,
+      mana_cost: row.mana_cost,
+      colors: row.colors,
       attribute: null,
       atk: null,
       def: null,

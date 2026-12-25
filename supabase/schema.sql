@@ -28,6 +28,9 @@
 --     databases created before then still had the privilege (RLS blocked its use).
 --   * 2026-12-25 add-to-wishlist: added the add_to_wishlist function, so adding
 --     a deck's missing cards to a wishlist can't lose another device's change.
+--   * 2026-12-25 mtg-card-faces: backfilled type, mana_cost, description and
+--     colors of MTG cards that keep them in `card_faces`. No new columns; run it
+--     after deploying, because the old code keeps inserting incomplete rows.
 -- For future changes to an existing DB, see supabase/migrations/README.md.
 
 -- ============================================================
@@ -82,6 +85,35 @@ update public.cards set
       then array(select jsonb_array_elements_text(raw->'colors'))
   end
 where raw is not null;
+-- Cards with two faces or halves: Scryfall keeps some fields in `card_faces`
+-- instead, and which ones depends on the layout. Must run after the statement
+-- above, which clears their colors. Colors of all faces together, in WUBRG order;
+-- the text columns are only filled in when null, so correct values stay as they
+-- are. Same rules as pickMtgFields in lib/cards/rawFields.ts.
+update public.cards set colors = array(
+  select c from unnest(array['W','U','B','R','G']) with ordinality as x(c, n)
+  where exists (
+    select 1 from jsonb_array_elements(raw->'card_faces') f where f->'colors' ? c
+  )
+  order by n
+)
+where game = 'MTG'
+  and jsonb_typeof(raw->'colors') is distinct from 'array'
+  and jsonb_typeof(raw->'card_faces') = 'array';
+
+update public.cards set
+  type = coalesce(type, raw->>'type_line', (
+    select string_agg(nullif(f->>'type_line', ''), ' // ' order by n)
+    from jsonb_array_elements(raw->'card_faces') with ordinality as x(f, n))),
+  mana_cost = coalesce(mana_cost, raw->>'mana_cost', (
+    select string_agg(nullif(f->>'mana_cost', ''), ' // ' order by n)
+    from jsonb_array_elements(raw->'card_faces') with ordinality as x(f, n))),
+  description = coalesce(description, raw->>'oracle_text', (
+    select string_agg(nullif(f->>'oracle_text', ''), E'\n//\n' order by n)
+    from jsonb_array_elements(raw->'card_faces') with ordinality as x(f, n)))
+where game = 'MTG'
+  and jsonb_typeof(raw->'card_faces') = 'array'
+  and (type is null or mana_cost is null or description is null);
 
 -- Per-user ownership.
 -- `variant` is the user's rarity (YGO: "Common", "Secret Rare", …) or finish

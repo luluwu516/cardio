@@ -26,7 +26,7 @@ Env vars are listed in `.env.local.example`. There is no local or mock database:
 ```
 proxy.ts                  Next 16's middleware; calls lib/supabase/middleware.ts
 app/collection/           Home screen ("/" redirects here). actions.ts: quantity edits, backup/restore
-app/search/               Client search page. actions.ts: applyDelta (add/remove owned cards)
+app/search/               Client search page. actions.ts: applyDelta (set an owned quantity)
 app/cards/[game]/[externalId]/   Card detail + VariantPicker
 app/decks/                Decks and wishlists; [id]/ has DeckEditor and WishlistStoreView
 app/api/search/[game]/    Authenticated proxy to the card APIs
@@ -85,8 +85,8 @@ There is no Supabase CLI or migration runner. `schema.sql` is the source of trut
 
 ## UI conventions
 
-- **Quantity edits are staged:** −/+ changes a local delta and only Confirm writes. On failure, keep or restore the delta and show the error.
-- **Errors appear inline.** Next.js hides thrown Server Action messages in production, so actions called from client code return expected errors: wrap them in `defineAction`, return `fail(message)`, and call them with `callAction` inside a `try`/`catch` (`lib/actionResult.ts`). `callAction` throws on a returned error, and calling the action directly is a type error. Don't wrap `redirect()` in a `try`; it works by throwing. Form actions redirect back with `?error=`. Check the `error` of every Supabase write, since the client returns errors rather than throwing.
+- **Quantity edits are staged:** −/+ changes local state and only Confirm writes. Use `lib/useQuantityEdits.ts`, with the rules in `lib/quantity.ts`. The browser sends the target and the quantity seen at the first press, and the action writes only if the stored quantity still matches, in the same query. Never send a delta: a retry after a lost reply would apply it twice. Never refresh the expected quantity of an open edit either, since the newer number may already include it. After a conflict, write nothing, drop the edit and show the latest quantity. After any other failure, keep the edit so the user can retry.
+- **Errors appear inline.** Next.js hides thrown Server Action messages in production, so actions called from client code return expected errors: wrap them in `defineAction`, return `fail(message)`, and call them with `callAction` inside a `try`/`catch` (`lib/actionResult.ts`). `callAction` throws on a returned error, and calling the action directly is a type error. It throws `LostReplyError` when no reply came back, so the action may have saved; if repeating the action isn't safe, tell the user to check first. Don't wrap `redirect()` in a `try`; it works by throwing. Form actions redirect back with `?error=`. Check the `error` of every Supabase write, since the client returns errors rather than throwing.
 - **Search is submit-driven** on `/search` and in the deck editor (draft vs committed state). `/collection` filters live in the browser over all rows.
 - **View state is mirrored to the URL** so Back restores it. `/collection` uses `history.replaceState` deliberately; a debounced router call loses params when the user taps a card quickly.
 - **Offline is read-only.** Disable anything needing the network with `useOnlineStatus()`.

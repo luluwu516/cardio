@@ -8,6 +8,14 @@ import { defineAction, fail, type ActionResult } from "@/lib/actionResult";
 import { fetchCardRow } from "@/lib/cards/upsert";
 import { boardForCard, computeMissingCards } from "@/lib/cards/deck";
 import type { Game } from "@/lib/cards/types";
+import {
+  isValidChange,
+  outcomeWithoutWrite,
+  planWrite,
+  UNIQUE_VIOLATION,
+  type QuantityChange,
+  type QuantityOutcome,
+} from "@/lib/quantity";
 
 async function requireUser() {
   const supabase = await createClient();
@@ -91,19 +99,20 @@ export async function renameDeck(formData: FormData) {
 }
 
 /**
- * Apply a delta to the quantity of (game, externalId) in the given deck.
- * The board is decided server-side from the card type (YGO extra-deck
- * monsters route to "extra", everything else to "main"). delta > 0 inserts/
- * increments and caches the card master row if needed; delta < 0 decrements,
- * deleting the row when it hits zero.
+ * Set the quantity of (game, externalId) in the given deck, if it is still what
+ * the user saw. The board is decided server-side from the card type (YGO
+ * extra-deck monsters route to "extra", everything else to "main"). Adding the
+ * first copy caches the card master row if needed; a target of 0 deletes the
+ * row.
  */
 export const changeDeckCardQuantity = defineAction(async (
   deckId: string,
   game: Game,
   externalId: string,
-  delta: number,
-): Promise<ActionResult> => {
-  if (!Number.isFinite(delta) || delta === 0) return { ok: true, data: null };
+  change: QuantityChange,
+): Promise<ActionResult<QuantityOutcome>> => {
+  if (!isValidChange(change)) return fail("Invalid quantity.");
+  const { expected, target } = change;
 
   const { supabase, user } = await requireUser();
 
@@ -129,7 +138,10 @@ export const changeDeckCardQuantity = defineAction(async (
   let cardType: string | null = existingCard?.type ?? null;
 
   if (!cardId) {
-    if (delta < 0) return { ok: true, data: null };
+    // No card row means no deck has it, so only a first copy may create it.
+    if (planWrite(change) !== "insert") {
+      return { ok: true, data: outcomeWithoutWrite(target, undefined) };
+    }
     const fetched = await fetchCardRow(game, externalId);
     if (!fetched.ok) return fetched;
     const row = fetched.data;
@@ -157,7 +169,7 @@ export const changeDeckCardQuantity = defineAction(async (
   // flat shopping list, so everything sits on 'main'.
   const { data: existing, error: existingError } = await supabase
     .from("deck_cards")
-    .select("quantity, board")
+    .select("board")
     .eq("deck_id", deckId)
     .eq("card_id", cardId)
     .maybeSingle();
@@ -167,41 +179,47 @@ export const changeDeckCardQuantity = defineAction(async (
     (existing?.board as "main" | "extra" | undefined) ??
     (deck.is_wishlist ? "main" : boardForCard(game, cardType));
 
-  const newQty = (existing?.quantity ?? 0) + delta;
+  // Comparing and writing in one query leaves no gap for another device.
+  const table = supabase.from("deck_cards");
+  const plan = planWrite(change);
+  const { data: written, error } =
+    plan === "insert"
+      ? await table
+          .insert({
+            deck_id: deckId,
+            card_id: cardId,
+            board,
+            quantity: target,
+          })
+          .select("card_id")
+      : await (plan === "delete"
+          ? table.delete()
+          : table.update({ quantity: target })
+        )
+          .eq("deck_id", deckId)
+          .eq("card_id", cardId)
+          .eq("board", board)
+          .eq("quantity", expected)
+          .select("card_id");
+  if (error && error.code !== UNIQUE_VIOLATION) return fail(error.message);
 
-  // Supabase returns write errors instead of throwing; pass them on so the
-  // editor restores the pending change and shows the failure.
-  if (newQty <= 0) {
-    if (existing) {
-      const { error } = await supabase
-        .from("deck_cards")
-        .delete()
-        .eq("deck_id", deckId)
-        .eq("card_id", cardId)
-        .eq("board", board);
-      if (error) return fail(error.message);
-    }
-  } else if (existing) {
-    const { error } = await supabase
+  let outcome: QuantityOutcome = { saved: true, quantity: target };
+  if (written?.length) {
+    await touchDeck(supabase, deckId);
+  } else {
+    const { data: row, error: readError } = await supabase
       .from("deck_cards")
-      .update({ quantity: newQty })
+      .select("quantity")
       .eq("deck_id", deckId)
       .eq("card_id", cardId)
-      .eq("board", board);
-    if (error) return fail(error.message);
-  } else {
-    const { error } = await supabase.from("deck_cards").insert({
-      deck_id: deckId,
-      card_id: cardId,
-      board,
-      quantity: newQty,
-    });
-    if (error) return fail(error.message);
+      .maybeSingle();
+    if (readError) return fail(readError.message);
+    outcome = outcomeWithoutWrite(target, row?.quantity);
   }
 
-  await touchDeck(supabase, deckId);
+  // Also after a conflict, so the page shows the latest quantity.
   revalidatePath(`/decks/${deckId}`);
-  return { ok: true, data: null };
+  return { ok: true, data: outcome };
 });
 
 // Per-item wishlist note (wanted rarity / printing). Keyed by (deck, card);

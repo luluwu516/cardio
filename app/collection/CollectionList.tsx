@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 
@@ -7,8 +8,10 @@ import { mtgPrimaryType } from "@/lib/cards/rawFields";
 import { parseGameParam, type Game } from "@/lib/cards/types";
 import { callAction } from "@/lib/actionResult";
 import { csvEscape, downloadBlob, ymd } from "@/lib/csv";
+import { useQuantityEdits } from "@/lib/useQuantityEdits";
+import { QuantityProblems } from "@/components/QuantityProblems";
 
-import { exportCollectionBackup } from "./actions";
+import { changeQuantity, exportCollectionBackup } from "./actions";
 import { AdvancedPanel } from "./AdvancedPanel";
 import { CollectionItem } from "./CollectionItem";
 import { CollectionToolbar } from "./CollectionToolbar";
@@ -165,6 +168,14 @@ export function CollectionList({ rows }: { rows: CollectionRow[] }) {
     sortDir,
     page,
   } = state;
+
+  // Kept here, not in the rows, so paging or filtering doesn't lose a staged
+  // change or hide a failed save.
+  const quantities = useMemo(
+    () => new Map(rows.map((r) => [r.id, r.quantity])),
+    [rows],
+  );
+  const edits = useQuantityEdits(quantities);
 
   const [backupBusy, setBackupBusy] = useState(false);
   const [backupError, setBackupError] = useState<string | null>(null);
@@ -403,6 +414,33 @@ export function CollectionList({ rows }: { rows: CollectionRow[] }) {
     colorsFilter
   );
 
+  const shownIds = new Set(pageRows.map((r) => r.id));
+  const problems = (
+    <QuantityProblems
+      problems={edits.hiddenProblems((id) => shownIds.has(id))}
+      onDismiss={edits.dismiss}
+    />
+  );
+
+  // Rendered here rather than in the page, so a failed change to the last card
+  // still has somewhere to show.
+  if (rows.length === 0) {
+    return (
+      <>
+        {problems}
+        <div className="rounded-lg border border-dashed border-zinc-300 p-6 text-center text-sm text-zinc-500 dark:border-zinc-700">
+          <p>No cards yet.</p>
+          <Link
+            href="/search"
+            className="mt-2 inline-block font-medium text-zinc-900 underline dark:text-zinc-100"
+          >
+            Search and add your first card →
+          </Link>
+        </div>
+      </>
+    );
+  }
+
   return (
     <>
       <CollectionToolbar
@@ -431,6 +469,8 @@ export function CollectionList({ rows }: { rows: CollectionRow[] }) {
         </div>
       ) : null}
 
+      {problems}
+
       <p className="mb-2 text-xs text-zinc-500">
         {sorted.length === 0
           ? `0 of ${rows.length} card${rows.length === 1 ? "" : "s"}`
@@ -447,7 +487,19 @@ export function CollectionList({ rows }: { rows: CollectionRow[] }) {
         <>
           <ul className="space-y-2">
             {pageRows.map((row) => (
-              <CollectionItem key={row.id} row={row} />
+              <CollectionItem
+                key={row.id}
+                row={row}
+                {...edits.view(row.id)}
+                onAdjust={(sign) =>
+                  edits.adjust(row.id, `${row.card?.name} (${row.variant})`, sign)
+                }
+                onConfirm={() =>
+                  edits.confirm(row.id, (change) =>
+                    callAction(changeQuantity, row.id, change),
+                  )
+                }
+              />
             ))}
           </ul>
 

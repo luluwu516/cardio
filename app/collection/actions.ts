@@ -13,6 +13,12 @@ import {
   pickYgoRace,
 } from "@/lib/cards/rawFields";
 import type { Game } from "@/lib/cards/types";
+import {
+  isValidChange,
+  outcomeWithoutWrite,
+  type QuantityChange,
+  type QuantityOutcome,
+} from "@/lib/quantity";
 
 async function requireUser() {
   const supabase = await createClient();
@@ -267,40 +273,41 @@ export const importCollectionBackup = defineAction(async (
   };
 });
 
+/** Sets the quantity of one owned row, if it is still what the user saw. */
 export const changeQuantity = defineAction(async (
   id: string,
-  delta: number,
-): Promise<ActionResult> => {
-  if (!id || !Number.isFinite(delta) || delta === 0) {
-    return { ok: true, data: null };
-  }
+  change: QuantityChange,
+): Promise<ActionResult<QuantityOutcome>> => {
+  if (!id || !isValidChange(change)) return fail("Invalid quantity.");
+  const { expected, target } = change;
 
   const { supabase, user } = await requireUser();
 
-  const { data: row, error } = await supabase
-    .from("user_cards")
-    .select("id, quantity")
+  // Comparing and writing in one query leaves no gap for another device.
+  const table = supabase.from("user_cards");
+  const { data: written, error } = await (
+    target === 0 ? table.delete() : table.update({ quantity: target })
+  )
     .eq("id", id)
     .eq("user_id", user.id)
-    .maybeSingle();
-  // Surface failures instead of silently no-oping. CollectionItem clears its
-  // pending delta optimistically before calling this, so a quiet `return`
-  // makes the change vanish from the screen with no explanation. An error lets
-  // the client restore the delta and show the message.
+    .eq("quantity", expected)
+    .select("id");
   if (error) return fail(error.message);
-  if (!row) return fail("This card is no longer in your collection.");
 
-  const next = row.quantity + delta;
-  const { error: writeError } =
-    next <= 0
-      ? await supabase.from("user_cards").delete().eq("id", id)
-      : await supabase
-          .from("user_cards")
-          .update({ quantity: next })
-          .eq("id", id);
-  if (writeError) return fail(writeError.message);
+  let outcome: QuantityOutcome = { saved: true, quantity: target };
+  if (written.length === 0) {
+    const { data: row, error: readError } = await supabase
+      .from("user_cards")
+      .select("quantity")
+      .eq("id", id)
+      .eq("user_id", user.id)
+      .maybeSingle();
+    if (readError) return fail(readError.message);
+    outcome = outcomeWithoutWrite(target, row?.quantity);
+  }
 
+  // Also after a conflict, so the page shows the latest quantity.
   revalidatePath("/collection");
   revalidatePath("/cards", "layout");
-  return { ok: true, data: null };
+  return { ok: true, data: outcome };
 });

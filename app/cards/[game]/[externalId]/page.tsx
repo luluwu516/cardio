@@ -356,7 +356,7 @@ export default async function CardDetailPage({
         game={detail.game}
         externalId={detail.external_id}
         variants={detail.variants}
-        initialOwned={ownedByVariant}
+        ownedByVariant={ownedByVariant}
         autoOpen={autoOpen}
       />
 

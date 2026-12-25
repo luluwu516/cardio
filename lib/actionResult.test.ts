@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { callAction, defineAction, fail } from "./actionResult";
+import { callAction, defineAction, fail, LostReplyError } from "./actionResult";
 
 const throwing = (e: unknown) =>
   callAction(
@@ -43,6 +43,22 @@ describe("callAction", () => {
       digest: "NEXT_REDIRECT;replace;/login;307;",
     });
     await expect(throwing(redirect)).rejects.toThrow("sign in again");
+  });
+
+  it("marks only failures after which the action may have saved", async () => {
+    const error = (e: unknown) => throwing(e).catch((x: unknown) => x);
+    expect(await error(new TypeError("Load failed"))).toBeInstanceOf(
+      LostReplyError,
+    );
+    expect(await error(new Error("crash"))).toBeInstanceOf(LostReplyError);
+    const redirect = Object.assign(new Error("NEXT_REDIRECT"), {
+      digest: "NEXT_REDIRECT;replace;/login;307;",
+    });
+    expect(await error(redirect)).not.toBeInstanceOf(LostReplyError);
+    const returned = callAction(defineAction(async () => fail("Deck not found")));
+    expect(await returned.catch((x: unknown) => x)).not.toBeInstanceOf(
+      LostReplyError,
+    );
   });
 
   it("tells the user to reload a page older than the deployment", async () => {

@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 
-import { boardForCard, computeMissingCards } from "./deck";
+import { boardForCard, computeMissingCards, limitText } from "./deck";
 
 describe("boardForCard", () => {
   it("sends every MTG card to main, even if the type mentions a keyword", () => {
@@ -130,5 +130,13 @@ describe("computeMissingCards", () => {
       { card_id: "a", needed: 2 },
       { card_id: "c", needed: 1 },
     ]);
+  });
+});
+
+describe("limitText", () => {
+  it("trims, and never leaves half an emoji at the limit", () => {
+    expect(limitText("  Blue-Eyes ", 80)).toBe("Blue-Eyes");
+    expect(limitText("abc🐉", 4)).toBe("abc");
+    expect(limitText("abc🐉", 5)).toBe("abc🐉");
   });
 });

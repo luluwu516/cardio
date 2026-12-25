@@ -6,10 +6,13 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { defineAction, fail, type ActionResult } from "@/lib/actionResult";
 import {
-  BACKUP_HEADER,
-  backupLine,
+  buildBackup,
   hasCardData,
-  type BackupJoin,
+  readDeckRow,
+  type BackupDeck,
+  type BackupDeckCard,
+  type BackupOwned,
+  type DeckRow,
   type ImportResult,
   type ImportRow,
 } from "@/lib/backup";
@@ -42,31 +45,78 @@ async function requireUser() {
 const FETCH_CHUNK = 1000;
 const BEFORE_FIRST_ID = "00000000-0000-0000-0000-000000000000";
 
+const CARD_COLS =
+  "card:cards!inner(game, external_id, name, type, frame_type, description, image_url, mana_cost, attribute, raw)";
+
+// Calls `page` with the last row of the page before until a page isn't full.
+async function readAll<T>(
+  page: (
+    last: T | undefined,
+  ) => PromiseLike<{ data: unknown; error: { message: string } | null }>,
+): Promise<ActionResult<T[]>> {
+  const rows: T[] = [];
+  for (;;) {
+    const { data, error } = await page(rows.at(-1));
+    if (error) return fail(error.message);
+    const chunk = (data ?? []) as T[];
+    for (const row of chunk) rows.push(row);
+    if (chunk.length < FETCH_CHUNK) return { ok: true, data: rows };
+  }
+}
+
+// Any failed read fails the whole backup: a file with rows missing would look
+// complete.
 export const exportCollectionBackup = defineAction(async (): Promise<
   ActionResult<string>
 > => {
   const { supabase, user } = await requireUser();
 
-  const lines: string[] = [BACKUP_HEADER.join(",")];
-  for (let lastId = BEFORE_FIRST_ID; ; ) {
-    const { data, error } = await supabase
+  const owned = await readAll<BackupOwned & { id: string }>((last) =>
+    supabase
       .from("user_cards")
-      .select(
-        "id, quantity, variant, created_at, card:cards!inner(game, external_id, name, type, frame_type, description, image_url, mana_cost, attribute, raw)",
-      )
+      .select(`id, quantity, variant, created_at, ${CARD_COLS}`)
       .eq("user_id", user.id)
-      .gt("id", lastId)
+      .gt("id", last?.id ?? BEFORE_FIRST_ID)
       .order("id", { ascending: true })
+      .limit(FETCH_CHUNK),
+  );
+  if (!owned.ok) return owned;
+
+  // Before the deck cards, or a deck created in between would look empty.
+  const decks = await readAll<BackupDeck>((last) =>
+    supabase
+      .from("decks")
+      .select("id, name, game, is_wishlist")
+      .eq("user_id", user.id)
+      .gt("id", last?.id ?? BEFORE_FIRST_ID)
+      .order("id", { ascending: true })
+      .limit(FETCH_CHUNK),
+  );
+  if (!decks.ok) return decks;
+
+  // deck_cards has no id, so continue after the last (deck, card, board).
+  const deckCards = await readAll<
+    BackupDeckCard & { deck_id: string; card_id: string }
+  >((last) => {
+    const query = supabase
+      .from("deck_cards")
+      .select(
+        `deck_id, card_id, board, quantity, note, deck:decks!inner(id, name, game, is_wishlist), ${CARD_COLS}`,
+      )
+      .eq("deck.user_id", user.id)
+      .order("deck_id", { ascending: true })
+      .order("card_id", { ascending: true })
+      .order("board", { ascending: true })
       .limit(FETCH_CHUNK);
-    if (error) return fail(error.message);
+    if (!last) return query;
+    const { deck_id: d, card_id: c, board: b } = last;
+    return query.or(
+      `deck_id.gt.${d},and(deck_id.eq.${d},card_id.gt.${c}),and(deck_id.eq.${d},card_id.eq.${c},board.gt.${b})`,
+    );
+  });
+  if (!deckCards.ok) return deckCards;
 
-    const chunk = (data ?? []) as unknown as Array<BackupJoin & { id: string }>;
-    for (const row of chunk) lines.push(backupLine(row));
-    if (chunk.length < FETCH_CHUNK) break;
-    lastId = chunk[chunk.length - 1].id;
-  }
-
-  return { ok: true, data: lines.join("\n") };
+  return { ok: true, data: buildBackup(owned.data, decks.data, deckCards.data) };
 });
 
 // ─── Restore import ──────────────────────────────────────────────────────────
@@ -80,7 +130,8 @@ export const importCollectionBackup = defineAction(async (
 
   // 1. Rebuild the shared `cards` cache (deduped by game+external_id) straight
   //    from the backup — no API calls. Rows without full card data can still
-  //    restore a quantity, but only for a card that already exists.
+  //    restore a quantity, but only for a card that already exists. Includes
+  //    deck rows that get skipped below: a later row can rely on their `raw`.
   const externalIds = new Set<string>();
   const cardByKey = new Map<
     string,
@@ -178,6 +229,7 @@ export const importCollectionBackup = defineAction(async (
     }
   >();
   for (const r of rows) {
+    if (r.deck) continue;
     const qty = Math.floor(Number(r.quantity));
     if (
       (r.game !== "YGO" && r.game !== "MTG") ||
@@ -215,16 +267,125 @@ export const importCollectionBackup = defineAction(async (
     if (error) return fail(error.message);
   }
 
+  // 3. Restore decks and wishlists.
+  const decks = await restoreDecks(supabase, user.id, rows, idByKey);
+  if (!decks.ok) return decks;
+
   return {
     ok: true,
     data: {
+      ...decks.data,
       cards: new Set([...ucByKey.values()].map((u) => u.card_id)).size,
       entries: ucByKey.size,
-      noCardData,
+      noCardData: noCardData + decks.data.noCardData,
       invalid,
     },
   };
 });
+
+// Creates the decks that are missing and sets the cards in the file to its
+// quantities and notes. Decks that exist keep their name, and cards that aren't
+// in the file stay.
+async function restoreDecks(
+  supabase: Awaited<ReturnType<typeof requireUser>>["supabase"],
+  userId: string,
+  rows: ImportRow[],
+  idByKey: Map<string, string>,
+): Promise<
+  ActionResult<
+    Pick<
+      ImportResult,
+      | "deckIds"
+      | "deckCards"
+      | "noCardData"
+      | "invalidDeckRows"
+      | "foreignDeckRows"
+    >
+  >
+> {
+  let noCardData = 0;
+  let invalidDeckRows = 0;
+  let foreignDeckRows = 0;
+
+  const deckRows: DeckRow[] = [];
+  const deckById = new Map<string, BackupDeck>();
+  for (const r of rows) {
+    if (!r.deck) continue;
+    const row = readDeckRow(r);
+    if (!row) {
+      invalidDeckRows += 1;
+      continue;
+    }
+    deckRows.push(row);
+    if (!deckById.has(row.deck.id)) deckById.set(row.deck.id, row.deck);
+  }
+
+  const gameByDeck = new Map<string, string>();
+  if (deckById.size > 0) {
+    const { error: upsertError } = await supabase
+      .from("decks")
+      .upsert(
+        [...deckById.values()].map((d) => ({ ...d, user_id: userId })),
+        { onConflict: "id", ignoreDuplicates: true },
+      );
+    if (upsertError) return fail(upsertError.message);
+
+    // An id another user has was ignored above too, and RLS hides that deck
+    // here. Its rows must not be sent: RLS would refuse the whole batch.
+    const { data, error } = await supabase
+      .from("decks")
+      .select("id, game")
+      .eq("user_id", userId)
+      .in("id", [...deckById.keys()]);
+    if (error) return fail(error.message);
+    for (const d of data) gameByDeck.set(d.id, d.game);
+  }
+
+  // Deduped by primary key, keeping the last, for the same reason as above.
+  const cardByKey = new Map<string, Record<string, unknown>>();
+  for (const { deck, card } of deckRows) {
+    const game = gameByDeck.get(deck.id);
+    if (!game) {
+      foreignDeckRows += 1;
+      continue;
+    }
+    if (game !== deck.game) {
+      invalidDeckRows += 1;
+      continue;
+    }
+    if (!card) continue;
+    const cardId = idByKey.get(card.key);
+    if (!cardId) {
+      noCardData += 1;
+      continue;
+    }
+    const { board, quantity, note } = card;
+    cardByKey.set(`${deck.id}:${cardId}:${board}`, {
+      deck_id: deck.id,
+      card_id: cardId,
+      board,
+      quantity,
+      note,
+    });
+  }
+  if (cardByKey.size > 0) {
+    const { error } = await supabase
+      .from("deck_cards")
+      .upsert([...cardByKey.values()], { onConflict: "deck_id,card_id,board" });
+    if (error) return fail(error.message);
+  }
+
+  return {
+    ok: true,
+    data: {
+      deckIds: [...gameByDeck.keys()],
+      deckCards: cardByKey.size,
+      noCardData,
+      invalidDeckRows,
+      foreignDeckRows,
+    },
+  };
+}
 
 /** Sets the quantity of one owned row, if it is still what the user saw. */
 export const changeQuantity = defineAction(async (

@@ -369,7 +369,8 @@ export function CollectionList({ rows }: { rows: CollectionRow[] }) {
 
   // Full restore backup: fetches the complete card data (incl. raw) server-side
   // — it isn't on the page — so a future import can rebuild without re-hitting
-  // the card APIs. Covers the whole collection (both games) in one file.
+  // the card APIs. Covers the whole collection (both games), decks and
+  // wishlists in one file.
   async function backup() {
     if (backupBusy) return;
     setBackupBusy(true);

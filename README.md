@@ -69,7 +69,7 @@ cardIO tracks your inventory by card and rarity, then builds decks against it. W
 - 🃏 **Collection-first deck builder.** Search your own cards before the wider catalog. YGO Fusion, Synchro, Xyz and Link monsters route themselves to the Extra Deck. The builder checks TCG banlist legality and computes `in-deck − owned` with TCGPlayer price estimates.
 - 🛒 **Wishlist Store Mode.** A read-only view built for the shop counter: large art, tap to go fullscreen, oversized quantities, a check-off list that leaves the wishlist intact, and a running spend total. A Screen Wake Lock keeps the screen up while you shop, and your private price notes stay hidden here.
 - 📴 **Offline collection.** A hand-written service worker serves your collection with no network. Filtering, sorting and paging keep working, because they run in the browser over the rows the page already shipped.
-- 💾 **Zero-API backup and restore.** Export the whole collection, raw API payloads included, into one self-contained CSV. Restoring it touches no external API. An RFC-4180 parser handles the JSON sitting inside those cells.
+- 💾 **Zero-API backup and restore.** Export the whole collection, decks and wishlists, raw API payloads included, into one self-contained CSV. Restoring it touches no external API. An RFC-4180 parser handles the JSON sitting inside those cells.
 - 🔐 **Invite-only auth.** Supabase Auth (Google OAuth, email and password) with Row-Level Security isolating each user inside the database.
 - 🧹 **Data-quality layer.** A normalizer repairs the junk rarities YGOPRODeck returns. A local alias table surfaces cards under their official English name while the upstream source lags behind.
 

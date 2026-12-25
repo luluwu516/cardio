@@ -4,6 +4,17 @@
 
 import type { Game } from "./types";
 
+// Caps on user text, applied on the server so a crafted request or an edited
+// backup can't bypass the client maxLength and store unbounded text (the inputs
+// are RLS-scoped to the user, so this is robustness, not a cross-user risk).
+export const DECK_NAME_MAX = 80;
+export const DECK_NOTE_MAX = 120;
+
+export function limitText(text: string, max: number): string {
+  // An emoji is two units long; the database refuses a half one left at the cut.
+  return text.trim().slice(0, max).replace(/[\uD800-\uDBFF]$/, "");
+}
+
 // YGO Extra Deck home: Fusion / Synchro / Xyz / Link monsters (incl. Pendulum
 // and Tuner variants — substring match against the type line). Everything else,
 // and every MTG card, sits on the main board.

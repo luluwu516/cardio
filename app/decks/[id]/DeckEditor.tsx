@@ -141,16 +141,10 @@ export function DeckEditor({
     };
   }, []);
 
+  // Counting only the copies still to buy.
   const missingRows = [...mainCards, ...extraCards]
-    .map((c) => ({
-      needed: c.inDeck - c.owned,
-      estPriceUsd: c.estPriceUsd,
-    }))
-    .filter((r) => r.needed > 0);
-  const estTotal = missingRows.reduce(
-    (s, r) => s + (r.estPriceUsd ?? 0) * r.needed,
-    0,
-  );
+    .map((c) => ({ ...c, inDeck: c.inDeck - c.owned }))
+    .filter((c) => c.inDeck > 0);
 
   async function pushBuylist(run: () => Promise<string>) {
     if (wlBusy || !online || edits.hasEdits) return;
@@ -286,8 +280,8 @@ export function DeckEditor({
             <div className="min-w-0">
               <p className="text-sm font-medium">Missing from collection</p>
               <p className="text-xs text-zinc-500">
-                {missingRows.length} card{missingRows.length === 1 ? "" : "s"}
-                {estTotal > 0 ? ` · ~$${estTotal.toFixed(2)} TCGPlayer` : ""}
+                {missingRows.length} card{missingRows.length === 1 ? "" : "s"} ·{" "}
+                {priceSummary(missingRows, " TCGPlayer")}
               </p>
               {edits.hasEdits ? (
                 <p className="text-xs text-zinc-500">

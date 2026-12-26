@@ -3,7 +3,7 @@
 // after signing out. Not beside the file, since everything in public/ is served.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { createContext, runInContext } from "node:vm";
+import { createContext, runInContext, runInNewContext } from "node:vm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const ORIGIN = "https://cardio.test";
@@ -431,6 +431,69 @@ describe("saved copies", () => {
     expect(await (await sw.open("/decks")).text()).toContain(
       '<head><meta name="cardio-saved-copy" content="1766650000000">',
     );
+  });
+});
+
+describe("a page that can't get its own data", () => {
+  /** Opens a saved page and runs the script it was given, over a dead network. */
+  async function openCopy(pathname: string, send: () => Promise<unknown>) {
+    await sw.save(pathname, page("old"));
+    const text = await (await sw.open(pathname)).text();
+    const script = text.match(/<head><script>([^]+?)<\/script>/)![1];
+    const location = new URL(ORIGIN + pathname);
+    const window = { fetch: send as typeof fetch };
+    runInNewContext(script, { window, location, Headers, URL });
+    return { window, location };
+  }
+  const dead = () => Promise.reject(new TypeError("Failed to fetch"));
+  const result = (request: Promise<unknown>) =>
+    Promise.race([
+      request.then(() => "answered", () => "failed"),
+      new Promise((resolve) => setTimeout(resolve, 60_000, "waiting")),
+    ]);
+  async function ask(request: Promise<unknown>) {
+    const answer = result(request);
+    await vi.advanceTimersByTimeAsync(60_000);
+    return answer;
+  }
+
+  it.each([
+    ["opens", { RSC: "1", "Next-Url": "/search" }],
+    ["refreshes", { RSC: "1" }],
+  ])("isn't told about the failure when it %s", async (_, headers) => {
+    const { window } = await openCopy("/search", dead);
+    expect(await ask(window.fetch("/search?_rsc=x", { headers }))).toBe("waiting");
+  });
+
+  it("still tells Next when a link fails, even if the address already changed", async () => {
+    const { window, location } = await openCopy("/search", dead);
+    location.pathname = "/decks";
+    const headers = { RSC: "1", "Next-Url": "/search" };
+    expect(await ask(window.fetch("/decks?_rsc=x", { headers }))).toBe("failed");
+  });
+
+  it("leaves every other request alone", async () => {
+    const failing = await openCopy("/search", dead);
+    expect(await ask(failing.window.fetch("/api/search/YGO"))).toBe("failed");
+    const working = await openCopy("/search", async () => new Response("data"));
+    const headers = { RSC: "1" };
+    expect(await ask(working.window.fetch("/search", { headers }))).toBe("answered");
+  });
+
+  it("answers a failed Reload, so the button doesn't keep loading", async () => {
+    await sw.save("/decks/1", page("old"));
+    sw.net.answer = () => html(page("new"));
+    sw.tell({ type: "reload", path: "/decks/1" }, { postMessage: () => {} });
+    await settle();
+    sw.net.answer = dead as () => Promise<Response>;
+    expect((await sw.tapLink("/decks/1"))!.status).toBe(503);
+  });
+
+  it("offers the way to pages that may be saved", async () => {
+    const text = await (await sw.open("/search")).text();
+    expect(text).toContain('href="/collection"');
+    expect(text).toContain('href="/decks"');
+    expect(text).not.toContain("<script");
   });
 });
 

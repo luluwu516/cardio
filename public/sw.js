@@ -74,11 +74,15 @@ const OFFLINE_HTML = `<!doctype html>
     text-align:center;padding:24px}
   h1{font-size:1.25rem;margin:0 0 .5rem}
   p{font-size:.875rem;color:#a1a1aa;margin:0}
+  nav{display:flex;justify-content:center;gap:.75rem;margin-top:1.5rem}
+  a{padding:.75rem 1.25rem;border:1px solid #52525b;border-radius:.375rem;
+    font-size:1rem;font-weight:500;color:inherit;text-decoration:none}
 </style></head>
 <body><div>
   <h1>You're offline</h1>
   <p>This page hasn't been saved for offline use yet.<br>
   Reconnect, or open a page you've visited before.</p>
+  <nav><a href="${HOME}">Collection</a><a href="${DECKS}">Decks</a></nav>
 </div></body></html>`;
 
 function offlineResponse() {
@@ -275,7 +279,10 @@ async function openLink(event, path) {
   const cache = await caches.open(CACHE);
   const copy = await savedPage(cache, path);
 
-  if (patient.delete(path)) return fetch(req);
+  // Not an error when it fails: keepPage would then leave the button loading.
+  if (patient.delete(path)) {
+    return fetch(req).catch(() => new Response(null, { status: 503 }));
+  }
 
   if (!copy) {
     const answer = fetch(req);
@@ -329,14 +336,37 @@ async function oldPageData(req) {
 async function showCopy(res) {
   const html = await res.text();
   const madeAt = html.match(/data-rendered-at="(\d+)"/)?.[1];
+  const mark = madeAt
+    ? `<meta name="cardio-saved-copy" content="${madeAt}">`
+    : "";
   return completePage(
-    madeAt
-      ? html.replace(
-          "<head>",
-          `<head><meta name="cardio-saved-copy" content="${madeAt}">`,
-        )
-      : html,
+    html.replace("<head>", () => `<head>${mark}<script>(${keepPage})()</script>`),
   );
+}
+
+// Runs in the page, not here. When a page can't get its own data again, Next loads
+// the whole page. One that asks as soon as it opens then loads forever: /search did
+// that in earlier versions, and copies of it are still on devices. So the page is
+// never told about the failure and stays as it is. A request that this worker leaves
+// unanswered would not do: WebKit cancels it when the user taps a link, and Next
+// takes that for a failure too, which brings the user back.
+function keepPage() {
+  const send = window.fetch;
+  window.fetch = async (input, init) => {
+    const headers = new Headers(init?.headers);
+    // Next-Url is the page the user is on. Only a refresh lacks it. The address bar
+    // can already show where a tapped link goes.
+    const from = headers.get("Next-Url") ?? location.pathname;
+    const isOwnData =
+      headers.get("RSC") === "1" &&
+      new URL(input, location.href).pathname === from;
+    try {
+      return await send(input, init);
+    } catch (error) {
+      if (isOwnData) return new Promise(() => {});
+      throw error;
+    }
+  };
 }
 
 function completePage(html) {

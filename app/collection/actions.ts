@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 
 import { requireUser } from "@/lib/supabase/auth";
+import type { Supabase } from "@/lib/supabase/server";
 import { defineAction, fail, type ActionResult } from "@/lib/actionResult";
 import { loadFailed, saveFailed } from "@/lib/dbError";
 import {
@@ -239,7 +240,7 @@ export const importCollectionBackup = defineAction(async (
 // quantities and notes. Decks that exist keep their name, and cards that aren't
 // in the file stay.
 async function restoreDecks(
-  supabase: Awaited<ReturnType<typeof requireUser>>["supabase"],
+  supabase: Supabase,
   userId: string,
   rows: ImportRow[],
   idByKey: Map<string, string>,

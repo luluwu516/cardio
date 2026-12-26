@@ -1,6 +1,5 @@
-// Shared helpers for turning external API card payloads into rows for the
-// `cards` table. Used by both the collection (search/actions.ts) and the
-// deck builder (decks/actions.ts) when caching a freshly-seen card.
+// Turns external API card payloads into rows for the `cards` table, and caches a
+// card the first time someone saves it.
 
 import {
   getScryfallById,
@@ -17,7 +16,8 @@ import {
 } from "./rawFields";
 import type { Game } from "./types";
 import { fail, type ActionResult } from "@/lib/actionResult";
-import { loadFailed } from "@/lib/dbError";
+import { loadFailed, notSaved } from "@/lib/dbError";
+import type { Supabase } from "@/lib/supabase/server";
 
 export interface CardRow {
   game: Game;
@@ -74,7 +74,7 @@ export function ygoRow(c: YgoCard): CardRow {
   };
 }
 
-export async function fetchCardRow(
+async function fetchCardRow(
   game: Game,
   externalId: string,
 ): Promise<ActionResult<CardRow>> {
@@ -89,4 +89,43 @@ export async function fetchCardRow(
     // The card API failed or timed out.
     return fail(loadFailed("this card's details", e));
   }
+}
+
+/**
+ * The card's row in `cards`, cached now if it is missing and `mayCreate` is set.
+ * Null when it is missing and may not be created. An error means that nothing was
+ * saved.
+ */
+export async function ensureCard(
+  supabase: Supabase,
+  game: Game,
+  externalId: string,
+  mayCreate: boolean,
+): Promise<ActionResult<{ id: string; type: string | null } | null>> {
+  const find = () =>
+    supabase
+      .from("cards")
+      .select("id, type")
+      .eq("game", game)
+      .eq("external_id", externalId);
+
+  const { data: cached, error } = await find().maybeSingle();
+  if (error) return fail(notSaved(error));
+  if (cached || !mayCreate) return { ok: true, data: cached };
+
+  const fetched = await fetchCardRow(game, externalId);
+  if (!fetched.ok) return fetched;
+  // Insert if missing — never update a shared card row (RLS forbids update).
+  const { error: insertError } = await supabase
+    .from("cards")
+    .upsert(fetched.data, {
+      onConflict: "game,external_id",
+      ignoreDuplicates: true,
+    });
+  if (insertError) return fail(notSaved(insertError));
+  // Read it again for the id: ignoreDuplicates returns nothing when another
+  // client inserted the same card between our check and insert.
+  const { data: created, error: readError } = await find().single();
+  if (readError) return fail(notSaved(readError));
+  return { ok: true, data: created };
 }

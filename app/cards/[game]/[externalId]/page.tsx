@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 
 import { loadFailed } from "@/lib/dbError";
 import { renderTime } from "@/lib/renderTime";
-import { createClient } from "@/lib/supabase/server";
+import { createClient, type Supabase } from "@/lib/supabase/server";
 import { getScryfallById } from "@/lib/cards/scryfall";
 import { getYgoById, ygoImage } from "@/lib/cards/ygoprodeck";
 import {
@@ -62,7 +62,7 @@ interface CardDetail {
 
 
 async function loadFromCards(
-  supabase: ReturnType<typeof createClient> extends Promise<infer S> ? S : never,
+  supabase: Supabase,
   game: Game,
   externalId: string,
 ): Promise<CardDetail | null> {

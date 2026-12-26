@@ -26,3 +26,5 @@ export async function createClient() {
     },
   );
 }
+
+export type Supabase = Awaited<ReturnType<typeof createClient>>;

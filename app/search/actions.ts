@@ -4,8 +4,8 @@ import { revalidatePath } from "next/cache";
 
 import { requireUser } from "@/lib/supabase/auth";
 import { defineAction, fail, type ActionResult } from "@/lib/actionResult";
-import { loadFailed, notSaved, saveFailed } from "@/lib/dbError";
-import { fetchCardRow } from "@/lib/cards/upsert";
+import { loadFailed, saveFailed } from "@/lib/dbError";
+import { ensureCard } from "@/lib/cards/upsert";
 import type { Game } from "@/lib/cards/types";
 import {
   isValidChange,
@@ -37,44 +37,15 @@ export const applyDelta = defineAction(async (
 
   const { supabase, user } = await requireUser();
 
-  // Locate (or create) the master card row.
-  const { data: existingCard, error: cardError } = await supabase
-    .from("cards")
-    .select("id")
-    .eq("game", game)
-    .eq("external_id", externalId)
-    .maybeSingle();
-  if (cardError) return fail(notSaved(cardError));
-  let cardId = existingCard?.id ?? null;
-
-  if (!cardId) {
-    // No card row means nobody owns it, so only a first copy may create it.
-    if (planWrite(change) !== "insert") {
-      return { ok: true, data: outcomeWithoutWrite(target, undefined) };
-    }
-    const fetched = await fetchCardRow(game, externalId);
-    if (!fetched.ok) return fetched;
-    const row = fetched.data;
-    // Insert if missing — never update a shared card row (RLS forbids update).
-    const { error } = await supabase
-      .from("cards")
-      .upsert(row, { onConflict: "game,external_id", ignoreDuplicates: true });
-    if (error) return fail(notSaved(error));
-    // Re-select the id: ignoreDuplicates returns nothing on the race where
-    // another client inserted the same new card between our check and insert.
-    const { data: card, error: selError } = await supabase
-      .from("cards")
-      .select("id")
-      .eq("game", game)
-      .eq("external_id", externalId)
-      .single();
-    if (selError) return fail(notSaved(selError));
-    cardId = card.id;
-  }
+  // No card row means nobody owns it, so only a first copy may create it.
+  const plan = planWrite(change);
+  const card = await ensureCard(supabase, game, externalId, plan === "insert");
+  if (!card.ok) return card;
+  if (!card.data) return { ok: true, data: outcomeWithoutWrite(target, undefined) };
+  const cardId = card.data.id;
 
   // Comparing and writing in one query leaves no gap for another device.
   const table = supabase.from("user_cards");
-  const plan = planWrite(change);
   const { data: written, error } =
     plan === "insert"
       ? await table

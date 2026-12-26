@@ -26,7 +26,7 @@ import { mtgPrice, ygoPrice } from "@/lib/cards/price";
 import { loadFailed } from "@/lib/dbError";
 import { straightQuotes } from "@/lib/straightQuotes";
 import { authErrorResponse } from "@/lib/supabase/auth";
-import { createClient } from "@/lib/supabase/server";
+import { createClient, type Supabase } from "@/lib/supabase/server";
 
 function intParam(value: string | null): number | undefined {
   if (!value) return undefined;
@@ -126,7 +126,7 @@ interface OwnedJoin {
 }
 
 async function attachOwnedCounts(
-  supabase: Awaited<ReturnType<typeof createClient>>,
+  supabase: Supabase,
   userId: string,
   game: Game,
   hits: SearchHit[],

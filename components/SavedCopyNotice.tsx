@@ -1,11 +1,8 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
-
+import { useHydrated } from "@/lib/useHydrated";
 import { useOnlineStatus } from "@/lib/useOnlineStatus";
 import { useReloadPage } from "@/lib/useReloadPage";
-
-const neverChanges = () => () => {};
 
 // public/sw.js adds this tag when it answers with a saved copy, holding the time
 // of that copy. Read once: it describes the HTML this document was loaded from.
@@ -25,11 +22,7 @@ const savedCopy =
  * clock is never compared with the server's.
  */
 export function SavedCopyNotice({ renderedAt }: { renderedAt: number }) {
-  const isSaved = useSyncExternalStore(
-    neverChanges,
-    () => savedCopy === String(renderedAt),
-    () => false,
-  );
+  const isSaved = useHydrated() && savedCopy === String(renderedAt);
   return (
     // The worker finds the time by this attribute, so it is there even when
     // nothing is shown.

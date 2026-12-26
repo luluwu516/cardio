@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { mtgPrimaryType } from "@/lib/cards/rawFields";
 import type { Game } from "@/lib/cards/types";
@@ -13,6 +13,7 @@ import { csvEscape, downloadCsv, ymd } from "@/lib/csv";
 import { cardPath, savedCopiesChanged } from "@/lib/savedCopies";
 import { nameMatcher } from "@/lib/searchText";
 import { straightQuotes } from "@/lib/straightQuotes";
+import { useHydrated } from "@/lib/useHydrated";
 import { useQuantityEdits } from "@/lib/useQuantityEdits";
 import { QuantityProblems } from "@/components/QuantityProblems";
 
@@ -110,8 +111,6 @@ function colorsMatch(cardColors: string[], filter: string): boolean {
   return true;
 }
 
-const neverChanges = () => () => {};
-
 // ─── Component ──────────────────────────────────────────────────────────────
 
 /** `initialSearch` is the query string the server rendered. The first render must
@@ -134,11 +133,7 @@ export function CollectionList({
   const patch = (p: Partial<CollectionState>) =>
     setState((prev) => changeView(prev, p));
 
-  const hydrated = useSyncExternalStore(
-    neverChanges,
-    () => true,
-    () => false,
-  );
+  const hydrated = useHydrated();
   const [followsUrl, setFollowsUrl] = useState(false);
   if (hydrated && !followsUrl) {
     setFollowsUrl(true);

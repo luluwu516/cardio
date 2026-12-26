@@ -2,10 +2,11 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useMemo, useSyncExternalStore } from "react";
+import { useMemo } from "react";
 
 import { deckListUrl, parseKindParam, type DeckKind } from "@/lib/cards/deck";
 import { parseGameParam, type Game } from "@/lib/cards/types";
+import { useHydrated } from "@/lib/useHydrated";
 
 export interface DeckListRow {
   id: string;
@@ -16,8 +17,6 @@ export interface DeckListRow {
 }
 
 const FILTERS: Game[] = ["YGO", "MTG"];
-
-const neverChanges = () => () => {};
 
 /**
  * `initialGame` and `initialKind` are the filters the server rendered. The first
@@ -34,11 +33,7 @@ export function DecksList({
   initialKind: DeckKind;
 }) {
   const searchParams = useSearchParams();
-  const hydrated = useSyncExternalStore(
-    neverChanges,
-    () => true,
-    () => false,
-  );
+  const hydrated = useHydrated();
   const gameFilter = hydrated
     ? parseGameParam(searchParams.get("game"))
     : initialGame;
@@ -143,9 +138,5 @@ export function DecksList({
 // The server doesn't know the user's language or time zone, so only the browser
 // writes the date. A server-made one fails hydration when the two differ.
 function LocalDate({ iso }: { iso: string }) {
-  return useSyncExternalStore(
-    neverChanges,
-    () => new Date(iso).toLocaleDateString(),
-    () => "",
-  );
+  return useHydrated() ? new Date(iso).toLocaleDateString() : "";
 }

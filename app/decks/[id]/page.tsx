@@ -8,7 +8,7 @@ import { LoadError } from "@/components/LoadError";
 import { PageContent } from "@/components/PageContent";
 import { SavedCopyNotice } from "@/components/SavedCopyNotice";
 import { getScryfallByIds } from "@/lib/cards/scryfall";
-import { getYgoByIds } from "@/lib/cards/ygoprodeck";
+import { getYgoBanlist, getYgoByIds } from "@/lib/cards/ygoprodeck";
 import { applyAlias } from "@/lib/cards/aliases";
 import type { Game } from "@/lib/cards/types";
 import { DeckEditor, type DeckCardDisplay } from "./DeckEditor";
@@ -70,30 +70,6 @@ function ygoViolation(inDeck: number, banTcg: string | null): string | null {
   }
 }
 
-// Fresh banlist > cached banlist_info on each card.raw, because the YGOPRODeck
-// payload we cached when the card first hit the collection has the banlist
-// state at *that* moment — but Konami publishes new banlists quarterly.
-async function fetchYgoBanlist(): Promise<Map<string, string>> {
-  const out = new Map<string, string>();
-  try {
-    const res = await fetch(
-      "https://db.ygoprodeck.com/api/v7/cardinfo.php?banlist=tcg",
-      { signal: AbortSignal.timeout(8000), next: { revalidate: 86400 } },
-    );
-    if (!res.ok) return out;
-    const json = (await res.json()) as {
-      data?: Array<{ id: number; banlist_info?: { ban_tcg?: string } }>;
-    };
-    for (const c of json.data ?? []) {
-      const tag = c.banlist_info?.ban_tcg;
-      if (tag) out.set(String(c.id), tag);
-    }
-  } catch {
-    // banlist check just becomes a no-op
-  }
-  return out;
-}
-
 function parsePrice(raw: unknown): number | null {
   if (typeof raw !== "string" || raw === "") return null;
   const n = parseFloat(raw);
@@ -151,7 +127,7 @@ export default async function DeckEditorPage({
   // (they're a shopping list, not a legal deck), and MTG has none here.
   const ygoBanlistPromise =
     deck.game === "YGO" && !deck.is_wishlist
-      ? fetchYgoBanlist()
+      ? getYgoBanlist()
       : Promise.resolve(new Map<string, string>());
 
   // Round-trip 2: deck contents. Owned counts are nested rather than looked up by

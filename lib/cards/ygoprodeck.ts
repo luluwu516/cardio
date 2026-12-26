@@ -246,6 +246,27 @@ export async function getYgoByIds(passcodes: string[]): Promise<YgoCard[]> {
   }
 }
 
+/** Each card's place on the current TCG banlist, by passcode. Not read from the
+ *  cached `raw`, which has the list from the day the card was cached: Konami
+ *  publishes a new one every quarter. Empty when it can't be loaded, so nothing is
+ *  flagged; it never throws. */
+export async function getYgoBanlist(): Promise<Map<string, string>> {
+  const list = new Map<string, string>();
+  try {
+    const cards = await fetchYgoCards(
+      new URLSearchParams({ banlist: "tcg" }),
+      86400,
+    );
+    for (const c of cards) {
+      const tag = c.banlist_info?.ban_tcg;
+      if (tag) list.set(String(c.id), tag);
+    }
+  } catch {
+    // The deck still opens.
+  }
+  return list;
+}
+
 export function ygoImage(c: YgoCard): string | null {
   return c.card_images?.[0]?.image_url ?? null;
 }

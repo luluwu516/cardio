@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { searchYgo, type YgoCard, type YgoSearchFilters } from "./ygoprodeck";
+import {
+  getYgoBanlist,
+  searchYgo,
+  type YgoCard,
+  type YgoSearchFilters,
+} from "./ygoprodeck";
 
 const card = (id: number, name: string, stats: Partial<YgoCard> = {}) =>
   ({ id, name, ...stats }) as YgoCard;
@@ -20,9 +25,9 @@ const related = [
   card(7, "A Mid", { atk: 1500, def: 1000, level: 4 }),
 ];
 
-describe("searchYgo", () => {
-  afterEach(() => vi.unstubAllGlobals());
+afterEach(() => vi.unstubAllGlobals());
 
+describe("searchYgo", () => {
   async function search(filters: YgoSearchFilters, limit = 30) {
     vi.stubGlobal("fetch", async (url: string) => {
       if (url.includes("archetypes.php"))
@@ -63,5 +68,24 @@ describe("searchYgo", () => {
 
   it("sorts before applying the limit", async () => {
     expect(await search({ sort: "atk", dir: "desc" }, 2)).toEqual(["Twin Big", "A Mid"]);
+  });
+});
+
+describe("getYgoBanlist", () => {
+  it("maps passcodes to their TCG status", async () => {
+    vi.stubGlobal("fetch", async () =>
+      Response.json({
+        data: [
+          card(1, "A", { banlist_info: { ban_tcg: "Forbidden" } }),
+          card(2, "B", { banlist_info: {} }),
+        ],
+      }),
+    );
+    expect([...(await getYgoBanlist())]).toEqual([["1", "Forbidden"]]);
+  });
+
+  it("is empty when YGOPRODeck fails", async () => {
+    vi.stubGlobal("fetch", async () => new Response(null, { status: 500 }));
+    expect((await getYgoBanlist()).size).toBe(0);
   });
 });

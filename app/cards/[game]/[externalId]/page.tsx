@@ -2,6 +2,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
+import { renderTime } from "@/lib/renderTime";
 import { createClient } from "@/lib/supabase/server";
 import { getScryfallById } from "@/lib/cards/scryfall";
 import { getYgoById, ygoImage } from "@/lib/cards/ygoprodeck";
@@ -17,6 +18,7 @@ import { isGame, type Game } from "@/lib/cards/types";
 import { BackButton } from "@/components/BackButton";
 import { LoadError } from "@/components/LoadError";
 import { InlineSymbols } from "@/components/ManaSymbols";
+import { SavedCopyNotice } from "@/components/SavedCopyNotice";
 import { VariantPicker } from "./VariantPicker";
 
 interface CardDetail {
@@ -246,6 +248,7 @@ export default async function CardDetailPage({
 
   return (
     <main className="mx-auto w-full max-w-2xl px-4 pb-24 pt-6">
+      <SavedCopyNotice renderedAt={renderTime()} />
       <div className="mb-4">
         <BackButton />
       </div>

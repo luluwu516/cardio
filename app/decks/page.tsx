@@ -1,5 +1,7 @@
+import { renderTime } from "@/lib/renderTime";
 import { createClient } from "@/lib/supabase/server";
 import { LoadError } from "@/components/LoadError";
+import { SavedCopyNotice } from "@/components/SavedCopyNotice";
 import { SubmitButton } from "@/components/SubmitButton";
 import { parseKindParam } from "@/lib/cards/deck";
 import { parseGameParam } from "@/lib/cards/types";
@@ -23,6 +25,7 @@ export default async function DecksPage({
 
   return (
     <main className="mx-auto w-full max-w-3xl px-4 pb-24 pt-6">
+      <SavedCopyNotice renderedAt={renderTime()} />
       <h1 className="mb-4 text-2xl font-semibold tracking-tight">Decks</h1>
 
       <form

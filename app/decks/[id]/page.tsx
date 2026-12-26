@@ -1,8 +1,10 @@
 import { notFound } from "next/navigation";
 
+import { renderTime } from "@/lib/renderTime";
 import { createClient } from "@/lib/supabase/server";
 import { BackButton } from "@/components/BackButton";
 import { LoadError } from "@/components/LoadError";
+import { SavedCopyNotice } from "@/components/SavedCopyNotice";
 import { getScryfallByIds } from "@/lib/cards/scryfall";
 import { getYgoByIds } from "@/lib/cards/ygoprodeck";
 import { applyAlias } from "@/lib/cards/aliases";
@@ -248,6 +250,7 @@ export default async function DeckEditorPage({
 
   return (
     <main className="mx-auto w-full max-w-3xl px-4 pb-24 pt-6">
+      <SavedCopyNotice renderedAt={renderTime()} />
       <div className="mb-4">
         <BackButton fallback="/decks" />
       </div>

@@ -21,12 +21,17 @@ import {
   type Game,
   type SearchHit,
 } from "@/lib/cards/types";
+import { straightQuotes } from "@/lib/straightQuotes";
 import { createClient } from "@/lib/supabase/server";
 
 function intParam(value: string | null): number | undefined {
   if (!value) return undefined;
   const n = parseInt(value, 10);
   return Number.isFinite(n) ? n : undefined;
+}
+
+function textParam(value: string | null): string | undefined {
+  return value === null ? undefined : straightQuotes(value);
 }
 
 function dirParam(value: string | null): "asc" | "desc" | undefined {
@@ -44,7 +49,7 @@ function readYgoFilters(p: URLSearchParams): YgoSearchFilters {
     defMin: intParam(p.get("defMin")),
     defMax: intParam(p.get("defMax")),
     set: p.get("set") ?? undefined,
-    desc: p.get("desc") ?? undefined,
+    desc: textParam(p.get("desc")),
     sort: p.get("sort") ?? undefined,
     dir: dirParam(p.get("dir")),
   };
@@ -61,7 +66,7 @@ function readMtgFilters(p: URLSearchParams): MtgSearchFilters {
     toughMin: intParam(p.get("toughMin")),
     toughMax: intParam(p.get("toughMax")),
     set: p.get("set") ?? undefined,
-    desc: p.get("desc") ?? undefined,
+    desc: textParam(p.get("desc")),
     sort: p.get("sort") ?? undefined,
     dir: dirParam(p.get("dir")),
   };
@@ -167,7 +172,7 @@ export async function GET(
   }
 
   const url = new URL(request.url);
-  const q = url.searchParams.get("q")?.trim() ?? "";
+  const q = textParam(url.searchParams.get("q"))?.trim() ?? "";
 
   // Either a real query (≥ 2 chars) or at least one advanced filter must be
   // present — otherwise an empty filter set would page through everything.

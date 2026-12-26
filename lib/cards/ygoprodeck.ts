@@ -12,8 +12,9 @@ export interface YgoCard {
   frameType: string;
   attribute?: string;
   level?: number;
-  atk?: number;
-  def?: number;
+  atk?: number; // -1 means "?"
+  def?: number | null; // null for Link monsters
+  linkval?: number; // Link monsters only
   archetype?: string;
   card_images: Array<{
     id: number;
@@ -56,19 +57,44 @@ export interface YgoSearchFilters {
   defMax?: number;
   set?: string;
   desc?: string; // card-text substring (YGOPRODeck `desc=`)
-  sort?: string; // atk | def | level | name | type | id | new
+  sort?: string; // name | atk | def | level
   dir?: "asc" | "desc";
 }
 
-const YGO_SORT_FIELDS = new Set([
-  "atk",
-  "def",
-  "level",
-  "name",
-  "type",
-  "id",
-  "new",
-]);
+const byName = new Intl.Collator("en").compare;
+
+/** The number to sort by, or null when the card has none: Spells and Traps, "?"
+ *  (sent as -1), and Link monsters, whose level is sent as 0. */
+function sortValue(c: YgoCard, field: "atk" | "def" | "level"): number | null {
+  if (field === "level" && c.linkval) return null;
+  const value = c[field] ?? -1;
+  return value < 0 ? null : value;
+}
+
+// Sorted here rather than upstream, because the results of two requests are
+// merged. Cards without a number come last in both directions, and equal ones go
+// by name, so the order (and what the limit cuts off) is always the same.
+function sortYgo(
+  cards: YgoCard[],
+  field: string | undefined,
+  dir: "asc" | "desc" | undefined,
+): YgoCard[] {
+  const sign = dir === "desc" ? -1 : 1;
+  if (field === "name") {
+    return [...cards].sort((a, b) => sign * byName(a.name, b.name));
+  }
+  if (field !== "atk" && field !== "def" && field !== "level") return cards;
+  return [...cards].sort((a, b) => {
+    const x = sortValue(a, field);
+    const y = sortValue(b, field);
+    if (x !== y) {
+      if (x === null) return 1;
+      if (y === null) return -1;
+      return sign * (x - y);
+    }
+    return byName(a.name, b.name);
+  });
+}
 
 // Archetype-name fallback: lets users find e.g. "Evil★Twin" archetype cards by
 // typing "Evil Twin", and "@Ignister" by typing "Ignister", without entering
@@ -131,9 +157,6 @@ function buildBaseYgoParams(filters: YgoSearchFilters): URLSearchParams {
   if (filters.defMin !== undefined) params.set("def", `gte${filters.defMin}`);
   else if (filters.defMax !== undefined) params.set("def", `lte${filters.defMax}`);
   if (filters.level !== undefined) params.set("level", String(filters.level));
-  if (filters.sort && YGO_SORT_FIELDS.has(filters.sort)) {
-    params.set("sort", filters.sort);
-  }
   return params;
 }
 
@@ -200,12 +223,7 @@ export async function searchYgo(
     cards = cards.filter((c) => (c.def ?? 0) <= max);
   }
 
-  // YGOPRODeck's `sort` covers ascending only; flip ourselves for desc.
-  if (filters.dir === "desc" && filters.sort) {
-    cards = [...cards].reverse();
-  }
-
-  return cards.slice(0, limit);
+  return sortYgo(cards, filters.sort, filters.dir).slice(0, limit);
 }
 
 /** Null when no such card exists; throws when YGOPRODeck itself fails. */

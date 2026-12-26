@@ -9,6 +9,7 @@
 // finally adopts the official name the entry becomes a harmless no-op (the two
 // names match) — delete it whenever.
 
+import { straightQuotes } from "../straightQuotes";
 import type { Game } from "./types";
 
 export interface CardAlias {
@@ -54,7 +55,7 @@ export function applyAlias(
  * Case-insensitive substring, mirroring the upstream fuzzy-name search.
  */
 export function aliasesMatching(game: Game, query: string): CardAlias[] {
-  const q = query.trim().toLowerCase();
+  const q = straightQuotes(query).trim().toLowerCase();
   if (q.length < 2) return [];
   return CARD_ALIASES.filter(
     (a) => a.game === game && a.name.toLowerCase().includes(q),

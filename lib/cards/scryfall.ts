@@ -81,7 +81,7 @@ const MTG_SORT_FIELDS = new Set([
 
 function buildScryfallQuery(name: string, f: MtgSearchFilters): string {
   const parts: string[] = [];
-  if (name) parts.push(name);
+  if (name) parts.push(quoteOr(name));
   if (f.type) parts.push(`t:${escapeToken(f.type)}`);
   if (f.colors && f.colors.length > 0) {
     // Colorless is exclusive: `c=c` matches exactly-colorless. Otherwise use
@@ -105,9 +105,22 @@ function buildScryfallQuery(name: string, f: MtgSearchFilters): string {
   return parts.join(" ");
 }
 
+// Scryfall reads a bare "or" as an operator, so "Fact or Fiction" would find every
+// card with either word. Parts the user quoted are matched first and kept as is.
+function quoteOr(name: string): string {
+  return name.replace(/"[^"]*"?|(?<!\S)or(?!\S)/gi, (part) =>
+    part.startsWith('"') ? part : `"${part}"`,
+  );
+}
+
+// Quote a value so Scryfall takes it as a single token: spaces would split it, and
+// a bracket or quote would be read as syntax (an unclosed bracket is an error).
 function escapeToken(value: string): string {
-  // Quote multi-word values so Scryfall takes them as a single token.
-  return /\s/.test(value) ? `"${value.replace(/"/g, '\\"')}"` : value;
+  if (/^"[^"]*"$/.test(value)) return value; // the user already quoted it
+  if (!/[\s()"]/.test(value)) return value;
+  if (!value.includes('"')) return `"${value}"`;
+  // Scryfall doesn't understand \", but it does accept single quotes around it.
+  return value.includes("'") ? `"${value.replace(/"/g, "")}"` : `'${value}'`;
 }
 
 export async function searchScryfall(
@@ -123,12 +136,12 @@ export async function searchScryfall(
     q: composed,
     unique: "art",
   });
-  // Only forward `order` when the user actually picked a sort — leaving it
-  // unset lets Scryfall apply its built-in relevance ranking, which is the
-  // intended behaviour of the "Relevance" UI option.
+  // Without `order` Scryfall sorts by name; it has no relevance ranking. Always
+  // send `dir` with it, because the default depends on the field: prices and
+  // release dates would come highest or newest first.
   if (filters.sort && MTG_SORT_FIELDS.has(filters.sort)) {
     params.set("order", filters.sort);
-    if (filters.dir === "desc") params.set("dir", "desc");
+    params.set("dir", filters.dir ?? "asc");
   }
 
   const res = await fetch(`${BASE}/cards/search?${params}`, {

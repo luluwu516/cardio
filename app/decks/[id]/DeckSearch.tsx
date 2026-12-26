@@ -2,102 +2,64 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { SearchInput } from "@/components/SearchInput";
-import type { Game, SearchHit } from "@/lib/cards/types";
+import type { Game } from "@/lib/cards/types";
 import type { useQuantityEdits } from "@/lib/useQuantityEdits";
+import { useSearchResults, type SearchRequest } from "@/lib/useSearchResults";
 
 type Mode = "owned" | "all";
 
-/** One press of Search. A new object each time, so the same words search again. */
-interface SearchRequest {
+interface DeckSearchRequest extends SearchRequest {
   text: string;
-  mode: Mode;
-}
-
-/** The reply shown last. While `request` isn't the current one, the current one
- *  is still loading. */
-interface Reply {
-  request: SearchRequest;
-  hits: SearchHit[];
-  error: string | null;
 }
 
 /** The deck page's card search. Typing doesn't search; only a submit does. */
 export function useDeckSearch(deckGame: Game, initialMode: Mode) {
   const [query, setQuery] = useState("");
   const [mode, setMode] = useState<Mode>(initialMode);
-  const [request, setRequest] = useState<SearchRequest | null>(null);
-  const [reply, setReply] = useState<Reply | null>(null);
+  const [request, setRequest] = useState<DeckSearchRequest | null>(null);
+  const results = useSearchResults(request);
 
-  useEffect(() => {
-    if (!request) return;
-    const ctrl = new AbortController();
-    // A cancelled request must not touch what a newer one shows.
-    const finish = (hits: SearchHit[], error: string | null) => {
-      if (!ctrl.signal.aborted) setReply({ request, hits, error });
-    };
-    (async () => {
-      try {
-        const q = encodeURIComponent(request.text);
-        const url =
-          request.mode === "owned"
-            ? `/api/collection/search?game=${deckGame}&q=${q}`
-            : `/api/search/${deckGame}?q=${q}`;
-        const res = await fetch(url, { signal: ctrl.signal });
-        const data = (await res.json()) as
-          | { results: SearchHit[] }
-          | { error: string };
-        if ("error" in data) finish([], data.error);
-        else finish(data.results, null);
-      } catch (e) {
-        finish([], (e as Error).message);
-      }
-    })();
-    return () => ctrl.abort();
-  }, [request, deckGame]);
+  function search(words: string, where: Mode) {
+    const q = encodeURIComponent(words);
+    const url =
+      where === "owned"
+        ? `/api/collection/search?game=${deckGame}&q=${q}`
+        : `/api/search/${deckGame}?q=${q}`;
+    setRequest({ url, text: words });
+  }
 
   const text = query.trim();
   const canSubmit = text.length >= 2;
-  const loading = request !== null && reply?.request !== request;
-  const hits = reply?.hits ?? [];
-  const error = loading ? null : (reply?.error ?? null);
-
-  function clear() {
-    setRequest(null);
-    setReply(null);
-  }
 
   return {
+    ...results,
     query,
     mode,
     canSubmit,
-    loading,
-    hits,
-    error,
-    noMatches: reply !== null && !loading && !error && hits.length === 0,
     type(next: string) {
       setQuery(next);
-      if (next === "") clear();
+      if (next === "") setRequest(null);
     },
     submit() {
       if (!canSubmit) return;
       // Holding Enter repeats the key; don't restart the same search each time.
-      if (loading && request.text === text) return;
-      setRequest({ text, mode });
+      if (results.loading && request?.text === text) return;
+      search(text, mode);
     },
     // The other mode waits for another press of Search.
     changeMode(next: Mode) {
       if (next === mode) return;
       setMode(next);
-      clear();
+      setRequest(null);
     },
     /** Repeats the search that found nothing in the collection. */
     searchOutside() {
       if (!request) return;
       setMode("all");
-      setRequest({ text: request.text, mode: "all" });
+      search(request.text, "all");
     },
   };
 }

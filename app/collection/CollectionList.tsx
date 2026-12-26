@@ -8,6 +8,7 @@ import { mtgPrimaryType } from "@/lib/cards/rawFields";
 import { parseGameParam, type Game } from "@/lib/cards/types";
 import { callAction } from "@/lib/actionResult";
 import { csvEscape, downloadBlob, ymd } from "@/lib/csv";
+import { straightQuotes } from "@/lib/straightQuotes";
 import { useQuantityEdits } from "@/lib/useQuantityEdits";
 import { QuantityProblems } from "@/components/QuantityProblems";
 
@@ -303,8 +304,8 @@ export function CollectionList({ rows }: { rows: CollectionRow[] }) {
   }, [rows, gameFilter]);
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const kw = keywordFilter.trim().toLowerCase();
+    const q = straightQuotes(query).trim().toLowerCase();
+    const kw = straightQuotes(keywordFilter).trim().toLowerCase();
     return rows.filter((row) => {
       if (!row.card) return false;
       if (row.card.game !== gameFilter) return false;

@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 
-import { applyAlias, aliasesMatching } from "./aliases";
+import { applyAlias, aliasesMatching, CARD_ALIASES } from "./aliases";
 
 describe("applyAlias", () => {
   it("returns the official name for an aliased card", () => {
@@ -25,6 +25,12 @@ describe("aliasesMatching", () => {
   it("matches the official name case-insensitively by substring", () => {
     const hits = aliasesMatching("YGO", "shadowreaver");
     expect(hits.map((a) => a.externalId)).toContain("95506252");
+  });
+
+  it("treats curly quotes in the query as straight ones", () => {
+    CARD_ALIASES.push({ game: "YGO", externalId: "1", name: "Test's Card" });
+    expect(aliasesMatching("YGO", "test’s").map((a) => a.externalId)).toEqual(["1"]);
+    CARD_ALIASES.pop();
   });
 
   it("ignores queries shorter than two characters", () => {

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { straightQuotes } from "@/lib/straightQuotes";
 import { createClient } from "@/lib/supabase/server";
 import { applyAlias, aliasesMatching } from "@/lib/cards/aliases";
 import {
@@ -23,7 +24,7 @@ interface JoinedRow {
 export async function GET(request: Request) {
   const url = new URL(request.url);
   const game = url.searchParams.get("game") ?? "";
-  const q = url.searchParams.get("q")?.trim() ?? "";
+  const q = straightQuotes(url.searchParams.get("q") ?? "").trim();
 
   if (!isGame(game)) {
     return NextResponse.json(

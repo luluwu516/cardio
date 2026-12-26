@@ -7,7 +7,13 @@ import { useEffect, useMemo, useState } from "react";
 import { mtgPrimaryType } from "@/lib/cards/rawFields";
 import type { Game } from "@/lib/cards/types";
 import { callAction } from "@/lib/actionResult";
-import { changeView, readView, viewUrl } from "@/lib/collectionView";
+import {
+  changeView,
+  hasAdvanced,
+  NO_ADVANCED,
+  readView,
+  viewUrl,
+} from "@/lib/collectionView";
 import { compareText } from "@/lib/compareText";
 import { csvEscape, downloadCsv, ymd } from "@/lib/csv";
 import { cardPath, savedCopiesChanged } from "@/lib/savedCopies";
@@ -172,28 +178,7 @@ export function CollectionList({
     if (g === gameFilter) return;
     // Switching games clears the advanced filters — most are game-specific,
     // and even shared ones (Type) won't match the other game's vocabulary.
-    patch({
-      gameFilter: g,
-      typeFilter: "",
-      keywordFilter: "",
-      variantFilter: "",
-      attributeFilter: "",
-      raceFilter: "",
-      levelFilter: "",
-      colorsFilter: "",
-    });
-  }
-
-  function resetAdvanced() {
-    patch({
-      typeFilter: "",
-      keywordFilter: "",
-      variantFilter: "",
-      attributeFilter: "",
-      raceFilter: "",
-      levelFilter: "",
-      colorsFilter: "",
-    });
+    patch({ gameFilter: g, ...NO_ADVANCED });
   }
 
   // Dropdown options are scoped to the current game and to what the user
@@ -332,15 +317,7 @@ export function CollectionList({
     }
     return { ygoCount: ygo, mtgCount: mtg };
   }, [rows]);
-  const advancedActive = !!(
-    typeFilter ||
-    keywordFilter ||
-    variantFilter ||
-    attributeFilter ||
-    raceFilter ||
-    levelFilter ||
-    colorsFilter
-  );
+  const advancedActive = hasAdvanced(state);
 
   const shownIds = new Set(pageRows.map((r) => r.id));
   const problems = (
@@ -397,7 +374,7 @@ export function CollectionList({
             patch={patch}
             options={options}
             advancedActive={advancedActive}
-            onReset={resetAdvanced}
+            onReset={() => patch(NO_ADVANCED)}
           />
         </div>
       ) : null}

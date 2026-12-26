@@ -7,6 +7,23 @@ import type {
 } from "@/app/collection/types";
 import { parseGameParam } from "./cards/types";
 
+/** The advanced filters, all off. */
+export const NO_ADVANCED = {
+  typeFilter: "",
+  keywordFilter: "",
+  variantFilter: "",
+  attributeFilter: "",
+  raceFilter: "",
+  levelFilter: "",
+  colorsFilter: "",
+};
+
+export function hasAdvanced(view: typeof NO_ADVANCED): boolean {
+  return Object.keys(NO_ADVANCED).some(
+    (key) => view[key as keyof typeof NO_ADVANCED],
+  );
+}
+
 const SORT_KEYS: SortKey[] = ["name", "quantity", "recent", "set"];
 
 function parseSort(raw: string | null): { sortKey: SortKey; sortDir: SortDir } {
@@ -34,7 +51,7 @@ export function readView(params: {
     query: params.get("q") ?? "",
     gameFilter: parseGameParam(params.get("game")),
     // Open when a filter is set, so the user can see what's active.
-    showAdvanced: Object.values(advanced).some(Boolean),
+    showAdvanced: hasAdvanced(advanced),
     ...advanced,
     ...parseSort(params.get("sort")),
     // The list shows its last page when this is too high.

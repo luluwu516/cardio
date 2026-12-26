@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, use, useEffect, useState, useSyncExternalStore } from "react";
 
 import {
   MAX_SEARCH_RESULTS,
@@ -28,6 +28,7 @@ import {
 import { SearchInput } from "@/components/SearchInput";
 import { useOnlineStatus } from "@/lib/useOnlineStatus";
 import { useSearchResults, type SearchRequest } from "@/lib/useSearchResults";
+import { useUrlChange } from "@/lib/useUrlChange";
 
 const GAMES: Game[] = ["YGO", "MTG"];
 
@@ -148,31 +149,63 @@ function commit(game: Game, query: string, filters: SearchFilters): Committed {
   return { game, query, filters, pageUrl, request };
 }
 
-function SearchInner() {
+function readSearch(params: { get: (key: string) => string | null }): Committed {
+  return commit(
+    parseGameParam(params.get("game")),
+    params.get("q") ?? "",
+    readFiltersFromParams(params),
+  );
+}
+
+const neverChanges = () => () => {};
+
+type ServerParams = Promise<Record<string, string | string[] | undefined>>;
+
+/** `serverParams` is the query the server rendered. The first render must repeat it
+ *  rather than read the URL: offline, the service worker answers with a copy saved
+ *  under another search. */
+function SearchInner({ serverParams }: { serverParams: ServerParams }) {
   const searchParams = useSearchParams();
+  const rendered = use(serverParams);
   const online = useOnlineStatus();
 
   // The form state ("draft") and the search state ("committed") are kept
   // separate. Typing/toggling only updates the draft; results don't move
   // until the user presses Search / Enter / Apply / Reset. This is a different
   // model from earlier where every keystroke re-searched.
-  const [query, setQuery] = useState(() => searchParams.get("q") ?? "");
-  const [filters, setFilters] = useState<SearchFilters>(() =>
-    readFiltersFromParams(searchParams),
-  );
   const [committed, setCommitted] = useState(() =>
-    commit(
-      parseGameParam(searchParams.get("game")),
-      searchParams.get("q") ?? "",
-      readFiltersFromParams(searchParams),
-    ),
+    readSearch({ get: (key) => [rendered[key]].flat()[0] ?? null }),
   );
-  const [showAdvanced, setShowAdvanced] = useState(() => {
-    const f = readFiltersFromParams(searchParams);
-    return hasAnyFilter(f);
-  });
+  const [query, setQuery] = useState(committed.query);
+  const [filters, setFilters] = useState(committed.filters);
+  const [showAdvanced, setShowAdvanced] = useState(() =>
+    hasAnyFilter(committed.filters),
+  );
 
   const { game, pageUrl, request } = committed;
+
+  // Repeats the search in the URL, unless it is the one on the page: that would
+  // send it again and drop what the user is typing.
+  function followUrl(params: URLSearchParams) {
+    const next = readSearch(params);
+    if (next.pageUrl === pageUrl) return;
+    setCommitted(next);
+    setQuery(next.query);
+    setFilters(next.filters);
+    setShowAdvanced(hasAnyFilter(next.filters));
+  }
+
+  const hydrated = useSyncExternalStore(
+    neverChanges,
+    () => true,
+    () => false,
+  );
+  const [followsUrl, setFollowsUrl] = useState(false);
+  if (hydrated && !followsUrl) {
+    setFollowsUrl(true);
+    followUrl(searchParams);
+  }
+
   const { loading, hits, error, noMatches } = useSearchResults(request);
   // While the first search after switching games loads, `hits` is still the
   // other game's.
@@ -186,13 +219,20 @@ function SearchInner() {
   // Mirror committed state → URL, so Back and a reload repeat the search. Not
   // with router.replace: this also runs when the page opens, and that would ask
   // the server for the page again. When such a request fails, Next reloads the
-  // whole page, which then asks again: offline it never stopped.
+  // whole page, which then asks again: offline it never stopped. Not before the URL
+  // has been read, or this would erase its search.
   useEffect(() => {
+    if (!followsUrl) return;
     const { pathname, search } = window.location;
     if (pathname + search !== pageUrl) {
       window.history.replaceState(null, "", pageUrl);
     }
-  }, [pageUrl]);
+  }, [followsUrl, pageUrl]);
+
+  // The Search tab clears the search from the URL.
+  useUrlChange((params) => {
+    if (followsUrl) followUrl(params);
+  });
 
   function handleGameChange(g: Game) {
     if (g === game) return;
@@ -524,10 +564,14 @@ function MtgFilterPanel(props: PanelProps) {
   );
 }
 
-export default function SearchPage() {
+export default function SearchPage({
+  searchParams,
+}: {
+  searchParams: ServerParams;
+}) {
   return (
     <Suspense fallback={null}>
-      <SearchInner />
+      <SearchInner serverParams={searchParams} />
     </Suspense>
   );
 }

@@ -34,6 +34,15 @@ export function BottomTabBar() {
             <li key={t.href} className="flex-1">
               <Link
                 href={t.href}
+                onNavigate={(e) => {
+                  if (pathname !== t.href) return;
+                  // This page is on the screen, so only clear its filters: the page
+                  // follows the URL. Without a request, because one that fails loads
+                  // the whole page and drops quantities that aren't confirmed yet.
+                  e.preventDefault();
+                  window.history.replaceState(null, "", t.href);
+                  window.scrollTo(0, 0);
+                }}
                 aria-current={active ? "page" : undefined}
                 className={
                   "flex items-center justify-center py-3 text-xs font-medium transition-colors " +

@@ -21,6 +21,7 @@ import { nameMatcher } from "@/lib/searchText";
 import { straightQuotes } from "@/lib/straightQuotes";
 import { useHydrated } from "@/lib/useHydrated";
 import { useQuantityEdits } from "@/lib/useQuantityEdits";
+import { useUrlChange } from "@/lib/useUrlChange";
 import { QuantityProblems } from "@/components/QuantityProblems";
 
 import { changeQuantity, exportCollectionBackup } from "./actions";
@@ -264,6 +265,12 @@ export function CollectionList({
   useEffect(() => {
     if (followsUrl) window.history.replaceState(null, "", url);
   }, [followsUrl, url]);
+
+  // The Collection tab clears the filters from the URL.
+  useUrlChange((params) => {
+    const view = readView(params);
+    if (followsUrl && viewUrl(view) !== url) setState(view);
+  });
 
   function goToPage(p: number) {
     patch({ page: p });

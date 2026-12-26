@@ -2,13 +2,16 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 import { mtgPrimaryType } from "@/lib/cards/rawFields";
-import { parseGameParam, type Game } from "@/lib/cards/types";
+import type { Game } from "@/lib/cards/types";
 import { callAction } from "@/lib/actionResult";
+import { changeView, readView, viewUrl } from "@/lib/collectionView";
+import { compareText } from "@/lib/compareText";
 import { csvEscape, downloadBlob, ymd } from "@/lib/csv";
 import { cardPath, savedCopiesChanged } from "@/lib/savedCopies";
+import { nameMatcher } from "@/lib/searchText";
 import { straightQuotes } from "@/lib/straightQuotes";
 import { useQuantityEdits } from "@/lib/useQuantityEdits";
 import { QuantityProblems } from "@/components/QuantityProblems";
@@ -16,7 +19,7 @@ import { QuantityProblems } from "@/components/QuantityProblems";
 import { changeQuantity, exportCollectionBackup } from "./actions";
 import { AdvancedPanel } from "./AdvancedPanel";
 import { CollectionItem } from "./CollectionItem";
-import { CollectionToolbar } from "./CollectionToolbar";
+import { BackupButton, BackupStatus, CollectionToolbar } from "./CollectionToolbar";
 import type {
   CollectionRow,
   CollectionState,
@@ -72,23 +75,23 @@ function compareBySort(
   let cmp = 0;
   switch (key) {
     case "name":
-      cmp = (a.card?.name ?? "").localeCompare(b.card?.name ?? "");
+      cmp = compareText(a.card?.name ?? "", b.card?.name ?? "");
       break;
     case "quantity":
       cmp = a.quantity - b.quantity;
       break;
     case "recent":
-      cmp = a.created_at.localeCompare(b.created_at);
+      cmp = compareText(a.created_at, b.created_at);
       break;
     case "set":
-      cmp = (a.card?.set ?? "").localeCompare(b.card?.set ?? "");
+      cmp = compareText(a.card?.set ?? "", b.card?.set ?? "");
       break;
   }
   if (cmp !== 0) return cmp * sign;
   // Stable secondary order: name → variant so same-card variants stay together.
-  const byName = (a.card?.name ?? "").localeCompare(b.card?.name ?? "");
+  const byName = compareText(a.card?.name ?? "", b.card?.name ?? "");
   if (byName !== 0) return byName;
-  return a.variant.localeCompare(b.variant);
+  return compareText(a.variant, b.variant);
 }
 
 // MTG groups by primary type ("Creature" covers "Legendary Creature — Goblin");
@@ -107,54 +110,41 @@ function colorsMatch(cardColors: string[], filter: string): boolean {
   return true;
 }
 
-// ─── URL <-> state restore ──────────────────────────────────────────────────
-
-const SORT_KEYS: SortKey[] = ["name", "quantity", "recent", "set"];
-
-function parseSort(raw: string | null): { sortKey: SortKey; sortDir: SortDir } {
-  const [k, d] = (raw ?? "").split(":");
-  return {
-    sortKey: (SORT_KEYS as string[]).includes(k) ? (k as SortKey) : "name",
-    sortDir: d === "desc" ? "desc" : "asc",
-  };
-}
+const neverChanges = () => () => {};
 
 // ─── Component ──────────────────────────────────────────────────────────────
 
-export function CollectionList({ rows }: { rows: CollectionRow[] }) {
+/** `initialSearch` is the query string the server rendered. The first render must
+ *  repeat that view rather than read the URL: offline, the service worker answers
+ *  with a copy saved under other filters. */
+export function CollectionList({
+  rows,
+  initialSearch,
+}: {
+  rows: CollectionRow[];
+  initialSearch: string;
+}) {
   const searchParams = useSearchParams();
 
-  // Everything page-local lives in one bag of state. Mutations go through
-  // `patch`, which collapses what used to be ~13 individual useStates into a
-  // single update path. The whole view (query, game, advanced filters, sort)
-  // seeds from the URL so a back-nav from a card detail page restores it — not
-  // just the name query. The advanced panel auto-opens when any of its filters
-  // is restored so the user can see what's active.
-  const [state, setState] = useState<CollectionState>(() => {
-    const sp = searchParams;
-    const advanced = {
-      typeFilter: sp.get("type") ?? "",
-      keywordFilter: sp.get("kw") ?? "",
-      variantFilter: sp.get("variant") ?? "",
-      attributeFilter: sp.get("attr") ?? "",
-      raceFilter: sp.get("race") ?? "",
-      levelFilter: sp.get("level") ?? "",
-      colorsFilter: sp.get("colors") ?? "",
-    };
-    const { sortKey, sortDir } = parseSort(sp.get("sort"));
-    return {
-      query: sp.get("q") ?? "",
-      gameFilter: parseGameParam(sp.get("game")),
-      showAdvanced: Object.values(advanced).some(Boolean),
-      ...advanced,
-      sortKey,
-      sortDir,
-      page: 1,
-    };
-  });
-  function patch(p: Partial<CollectionState>) {
-    setState((prev) => ({ ...prev, ...p }));
+  // The whole view (query, game, filters, sort, page) seeds from the URL, so Back
+  // from a card restores it. Every change goes through `patch`.
+  const [state, setState] = useState(() =>
+    readView(new URLSearchParams(initialSearch)),
+  );
+  const patch = (p: Partial<CollectionState>) =>
+    setState((prev) => changeView(prev, p));
+
+  const hydrated = useSyncExternalStore(
+    neverChanges,
+    () => true,
+    () => false,
+  );
+  const [followsUrl, setFollowsUrl] = useState(false);
+  if (hydrated && !followsUrl) {
+    setFollowsUrl(true);
+    setState(readView(searchParams));
   }
+
   const {
     query,
     gameFilter,
@@ -182,29 +172,6 @@ export function CollectionList({ rows }: { rows: CollectionRow[] }) {
   const [backupBusy, setBackupBusy] = useState(false);
   const [backupError, setBackupError] = useState<string | null>(null);
   const [backupMsg, setBackupMsg] = useState<string | null>(null);
-
-  // Reset to page 1 whenever the filter/sort signature changes. Uses the
-  // React-recommended "adjust state during render" pattern (see "Storing
-  // information from previous renders" in the React docs). `page` is
-  // deliberately excluded — otherwise paging would reset itself in a loop.
-  const filterSig = JSON.stringify({
-    q: query.trim(),
-    gameFilter,
-    typeFilter,
-    kw: keywordFilter.trim(),
-    variantFilter,
-    attributeFilter,
-    raceFilter,
-    levelFilter,
-    colorsFilter,
-    sortKey,
-    sortDir,
-  });
-  const [prevFilterSig, setPrevFilterSig] = useState(filterSig);
-  if (prevFilterSig !== filterSig) {
-    setPrevFilterSig(filterSig);
-    patch({ page: 1 });
-  }
 
   function changeGame(g: Game) {
     if (g === gameFilter) return;
@@ -234,49 +201,6 @@ export function CollectionList({ rows }: { rows: CollectionRow[] }) {
     });
   }
 
-  // Mirror the whole view → URL so a back-navigation from a card detail page
-  // restores it (name query *and* advanced filters / sort). We write the URL
-  // synchronously via the History API rather than a debounced router.replace:
-  // client-side filtering shows results instantly, so the user often clicks a
-  // card within a debounce window — a pending replace would then be cancelled
-  // on unmount, dropping params from the URL. replaceState is cheap and
-  // integrates with useSearchParams (see Next "Native History API" docs).
-  useEffect(() => {
-    const params = new URLSearchParams();
-    if (gameFilter !== "YGO") params.set("game", gameFilter);
-    const trimmed = query.trim();
-    if (trimmed) params.set("q", trimmed);
-    if (typeFilter) params.set("type", typeFilter);
-    const kw = keywordFilter.trim();
-    if (kw) params.set("kw", kw);
-    if (variantFilter) params.set("variant", variantFilter);
-    if (attributeFilter) params.set("attr", attributeFilter);
-    if (raceFilter) params.set("race", raceFilter);
-    if (levelFilter) params.set("level", levelFilter);
-    if (colorsFilter) params.set("colors", colorsFilter);
-    if (sortKey !== "name" || sortDir !== "asc") {
-      params.set("sort", `${sortKey}:${sortDir}`);
-    }
-    const qs = params.toString();
-    window.history.replaceState(
-      null,
-      "",
-      qs ? `/collection?${qs}` : "/collection",
-    );
-  }, [
-    gameFilter,
-    query,
-    typeFilter,
-    keywordFilter,
-    variantFilter,
-    attributeFilter,
-    raceFilter,
-    levelFilter,
-    colorsFilter,
-    sortKey,
-    sortDir,
-  ]);
-
   // Dropdown options are scoped to the current game and to what the user
   // actually owns — no point offering "Foil" to a YGO-only player or
   // "Creature" when no creature is in the collection.
@@ -296,21 +220,21 @@ export function CollectionList({ rows }: { rows: CollectionRow[] }) {
       if (r.card.level !== null) levels.add(r.card.level);
     }
     return {
-      typeOptions: Array.from(types).sort((a, b) => a.localeCompare(b)),
-      variantOptions: Array.from(variants).sort((a, b) => a.localeCompare(b)),
-      attributeOptions: Array.from(attributes).sort((a, b) => a.localeCompare(b)),
-      raceOptions: Array.from(races).sort((a, b) => a.localeCompare(b)),
+      typeOptions: Array.from(types).sort(compareText),
+      variantOptions: Array.from(variants).sort(compareText),
+      attributeOptions: Array.from(attributes).sort(compareText),
+      raceOptions: Array.from(races).sort(compareText),
       levelOptions: Array.from(levels).sort((a, b) => a - b),
     };
   }, [rows, gameFilter]);
 
   const filtered = useMemo(() => {
-    const q = straightQuotes(query).trim().toLowerCase();
+    const matchesName = query.trim() ? nameMatcher(query) : null;
     const kw = straightQuotes(keywordFilter).trim().toLowerCase();
     return rows.filter((row) => {
       if (!row.card) return false;
       if (row.card.game !== gameFilter) return false;
-      if (q && !row.card.name.toLowerCase().includes(q)) return false;
+      if (matchesName && !matchesName(row.card.name)) return false;
       if (typeFilter && rowPrimaryType(row.card) !== typeFilter) return false;
       if (kw && !(row.card.description ?? "").toLowerCase().includes(kw))
         return false;
@@ -350,6 +274,16 @@ export function CollectionList({ rows }: { rows: CollectionRow[] }) {
   const pageRows = sorted.slice(pageStart, pageStart + PAGE_SIZE);
   const showingFrom = sorted.length === 0 ? 0 : pageStart + 1;
   const showingTo = pageStart + pageRows.length;
+
+  // Mirror the view → URL. Written synchronously via the History API rather than a
+  // debounced router.replace: the user often clicks a card right after filtering,
+  // and a pending replace would be cancelled on unmount, dropping params from the
+  // URL. replaceState integrates with useSearchParams (see Next "Native History
+  // API" docs). Not before the URL has been read, or this would erase its filters.
+  const url = viewUrl({ ...state, page: safePage });
+  useEffect(() => {
+    if (followsUrl) window.history.replaceState(null, "", url);
+  }, [followsUrl, url]);
 
   function goToPage(p: number) {
     patch({ page: p });
@@ -439,6 +373,11 @@ export function CollectionList({ rows }: { rows: CollectionRow[] }) {
           >
             Search and add your first card →
           </Link>
+          {/* Decks and wishlists can exist without any owned card. */}
+          <div className="mt-4 space-y-2">
+            <BackupButton busy={backupBusy} onBackup={backup} />
+            <BackupStatus error={backupError} message={backupMsg} />
+          </div>
         </div>
       </>
     );

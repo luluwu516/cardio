@@ -33,6 +33,46 @@ interface Props {
   backupMsg: string | null;
 }
 
+// Calls a server action (fetches full card rows), so it needs the network.
+export function BackupButton({
+  busy,
+  onBackup,
+}: {
+  busy: boolean;
+  onBackup: () => void;
+}) {
+  const online = useOnlineStatus();
+  return (
+    <button
+      onClick={onBackup}
+      disabled={busy || !online}
+      title={online ? undefined : "Unavailable offline"}
+      className="rounded-md bg-zinc-900 px-2 py-1 text-xs font-medium text-white hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-white dark:text-black dark:hover:bg-zinc-200"
+    >
+      {busy ? "Backing up…" : "Backup"}
+    </button>
+  );
+}
+
+export function BackupStatus({
+  error,
+  message,
+}: {
+  error: string | null;
+  message: string | null;
+}) {
+  if (error) {
+    return (
+      <p role="alert" className="text-xs text-red-700 dark:text-red-300">
+        Backup failed: {error}
+      </p>
+    );
+  }
+  return message ? (
+    <p className="text-xs text-emerald-700 dark:text-emerald-300">{message}</p>
+  ) : null;
+}
+
 // Top of the collection page: game tabs + CSV export, then the name search
 // box, then the Advanced toggle + Sort selector. The game/export row sits
 // above the search input per the original design — the user wants the tab
@@ -51,11 +91,6 @@ export function CollectionToolbar({
   backupMsg,
 }: Props) {
   const { query, gameFilter, showAdvanced, sortKey, sortDir } = state;
-  // Export CSV is built client-side from data already on the page, so it stays
-  // enabled offline. Backup calls a server action (fetches full card rows), so
-  // it needs the network.
-  const online = useOnlineStatus();
-
   return (
     <div className="mb-3 space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -64,6 +99,7 @@ export function CollectionToolbar({
             <button
               key={f}
               onClick={() => onGameChange(f)}
+              aria-pressed={gameFilter === f}
               className={
                 "rounded px-3 py-1 text-xs font-medium transition-colors " +
                 (gameFilter === f
@@ -76,7 +112,8 @@ export function CollectionToolbar({
           ))}
         </div>
         <div className="flex items-center gap-2">
-          {/* Human-readable export of the active game (the tab decides which). */}
+          {/* Human-readable export of the active game (the tab decides which).
+              Built from data already on the page, so it works offline. */}
           <button
             onClick={() => onExport(gameFilter)}
             disabled={(gameFilter === "YGO" ? ygoCount : mtgCount) === 0}
@@ -85,27 +122,14 @@ export function CollectionToolbar({
             Export {gameFilter} CSV
           </button>
           {/* Full restore backup: collection (both games), decks, wishlists. */}
-          <button
-            onClick={onBackup}
-            disabled={backupBusy || ygoCount + mtgCount === 0 || !online}
-            title={online ? undefined : "Unavailable offline"}
-            className="rounded-md bg-zinc-900 px-2 py-1 text-xs font-medium text-white hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-white dark:text-black dark:hover:bg-zinc-200"
-          >
-            {backupBusy ? "Backing up…" : "Backup"}
-          </button>
+          <BackupButton busy={backupBusy} onBackup={onBackup} />
         </div>
       </div>
 
       {/* Backup feedback sits directly under the button that triggers it. */}
-      {backupError ? (
-        <p className="text-right text-xs text-red-700 dark:text-red-300">
-          Backup failed: {backupError}
-        </p>
-      ) : backupMsg ? (
-        <p className="text-right text-xs text-emerald-700 dark:text-emerald-300">
-          {backupMsg}
-        </p>
-      ) : null}
+      <div className="text-right empty:hidden">
+        <BackupStatus error={backupError} message={backupMsg} />
+      </div>
       <SearchInput
         value={query}
         onChange={(v) => patch({ query: v })}
@@ -124,6 +148,7 @@ export function CollectionToolbar({
         <label className="flex items-center gap-1 text-xs text-zinc-600 dark:text-zinc-400">
           <span className="hidden sm:inline">Sort by</span>
           <select
+            aria-label="Sort by"
             value={`${sortKey}:${sortDir}`}
             onChange={(e) => {
               const [k, d] = e.target.value.split(":") as [SortKey, SortDir];

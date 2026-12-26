@@ -69,6 +69,7 @@ export function DecksList({
             <button
               key={f}
               onClick={() => setFilters(f, kindFilter)}
+              aria-pressed={gameFilter === f}
               className={
                 "rounded px-3 py-1 text-xs font-medium transition-colors " +
                 (gameFilter === f
@@ -85,6 +86,7 @@ export function DecksList({
             <button
               key={k}
               onClick={() => setFilters(gameFilter, k)}
+              aria-pressed={kindFilter === k}
               className={
                 "rounded px-3 py-1 text-xs font-medium transition-colors " +
                 (kindFilter === k

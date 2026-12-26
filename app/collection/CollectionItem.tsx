@@ -38,6 +38,7 @@ export function CollectionItem({
       <div className="flex gap-3">
         <Link
           href={`/cards/${card.game}/${encodeURIComponent(card.external_id)}`}
+          prefetch={false}
           aria-label={card.name}
           className="relative h-20 w-14 shrink-0 overflow-hidden rounded bg-zinc-100 dark:bg-zinc-800"
         >
@@ -57,6 +58,7 @@ export function CollectionItem({
         <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
           <Link
             href={`/cards/${card.game}/${encodeURIComponent(card.external_id)}`}
+            prefetch={false}
             className="block min-w-0 flex-1"
           >
             <p className="truncate text-sm font-medium">
@@ -107,7 +109,9 @@ export function CollectionItem({
         </div>
       </div>
       {error ? (
-        <p className="text-xs text-red-600 dark:text-red-400">{error}</p>
+        <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+          {error}
+        </p>
       ) : null}
     </li>
   );

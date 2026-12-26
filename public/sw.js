@@ -214,6 +214,23 @@ let slowUntil = 0;
 // The deadline set by "/", so launching doesn't wait once for it and once more
 // for /collection.
 let launchDeadline = 0;
+// Next opens a page in full when its data request fails, even if the user has tapped
+// another link since. That includes requests WebKit cancels because another page is
+// opening. The older link would win, so openPage sends it on to the newer one.
+let linkCount = 0;
+let linkFailedAt = 0;
+// The link tapped last in each tab.
+const lastTaps = new Map();
+// Each page's latest data request, while it has no good answer.
+const unanswered = new Map();
+
+function newerTap(path) {
+  const request = unanswered.get(path);
+  if (!request || Date.now() - linkFailedAt > 1000) return null;
+  const tap = lastTaps.get(request.tab);
+  return tap?.count > request.count ? tap.to : null;
+}
+
 // Pages whose next data request waits as long as it takes.
 const patient = new Set();
 
@@ -252,6 +269,8 @@ async function launch(event) {
 
 async function openPage(event, path) {
   const req = event.request;
+  const newer = newerTap(path);
+  if (newer) return Response.redirect(newer);
   if (!isAppPage(path)) return fetch(req).catch(offlineResponse);
 
   const cache = await caches.open(CACHE);
@@ -292,6 +311,21 @@ async function openPage(event, path) {
 }
 
 async function openLink(event, path) {
+  const request = { count: ++linkCount, tab: event.clientId };
+  unanswered.set(path, request);
+  // A refresh of the page on the screen lacks Next-Url.
+  if (event.request.headers.has("Next-Url")) {
+    const to = new URL(event.request.url);
+    to.searchParams.delete("_rsc");
+    lastTaps.set(request.tab, { count: request.count, to: to.href });
+  }
+  const res = await answerLink(event, path);
+  if (res.type === "error") linkFailedAt = Date.now();
+  else if (unanswered.get(path) === request) unanswered.delete(path);
+  return res;
+}
+
+async function answerLink(event, path) {
   const req = event.request;
   const cache = await caches.open(CACHE);
   const copy = await savedPage(cache, path);

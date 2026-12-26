@@ -1,7 +1,6 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
 
 import { requireUser } from "@/lib/supabase/auth";
 import { defineAction, fail, type ActionResult } from "@/lib/actionResult";
@@ -11,6 +10,7 @@ import {
   boardForCard,
   buylistName,
   computeMissingCards,
+  CREATE_LOST_MESSAGE,
   DECK_NAME_MAX,
   DECK_NOTE_MAX,
   DELETE_LOST_MESSAGE,
@@ -44,10 +44,13 @@ async function touchDeck(
     .eq("id", deckId);
 }
 
-export async function createDeck(formData: FormData) {
+/** Returns the id of the new deck. */
+export const createDeck = defineAction(async (
+  formData: FormData,
+): Promise<ActionResult<string>> => {
   const name = limitText(String(formData.get("name") ?? ""), DECK_NAME_MAX);
   const game = parseGame(formData.get("game"));
-  if (!name || !game) return;
+  if (!name || !game) return fail("Enter a name.");
   const isWishlist = formData.get("type") === "wishlist";
 
   const { supabase, user } = await requireUser();
@@ -57,22 +60,11 @@ export async function createDeck(formData: FormData) {
     .insert({ user_id: user.id, name, game, is_wishlist: isWishlist })
     .select("id")
     .single();
-  // Fail back to /decks with an inline message rather than throwing into the
-  // full-page error boundary — a form submit shouldn't nuke the page.
-  if (error) {
-    redirect(
-      `/decks?error=${encodeURIComponent(
-        saveFailed(
-          error,
-          "It may already be created. Check the list below before trying again.",
-        ),
-      )}`,
-    );
-  }
+  if (error) return fail(saveFailed(error, CREATE_LOST_MESSAGE));
 
   revalidatePath("/decks");
-  redirect(`/decks/${data.id}`);
-}
+  return { ok: true, data: data.id };
+});
 
 export const renameDeck = defineAction(async (
   id: string,

@@ -240,7 +240,10 @@ export function DeckEditor({
                   </div>
                 </div>
                 {e.error ? (
-                  <p className="text-xs text-red-600 dark:text-red-400">
+                  <p
+                    role="alert"
+                    className="text-xs text-red-600 dark:text-red-400"
+                  >
                     {e.error}
                   </p>
                 ) : null}
@@ -554,7 +557,10 @@ function BoardSection({
                   </div>
                 </div>
                 {saveError ? (
-                  <p className="text-xs text-red-600 dark:text-red-400">
+                  <p
+                    role="alert"
+                    className="text-xs text-red-600 dark:text-red-400"
+                  >
                     {saveError}
                   </p>
                 ) : null}

@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 
 import { loadFailed } from "@/lib/dbError";
+import { compareText } from "@/lib/compareText";
 import { renderTime } from "@/lib/renderTime";
 import { createClient } from "@/lib/supabase/server";
 import { applyAlias } from "@/lib/cards/aliases";
@@ -47,7 +48,11 @@ const BEFORE_FIRST_ID = "00000000-0000-0000-0000-000000000000";
 const SELECT_COLS =
   "id, quantity, variant, created_at, card:cards(id, game, external_id, name, type, image_url, description, attribute, set_name, race, level, colors)";
 
-export default async function CollectionPage() {
+export default async function CollectionPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const supabase = await createClient();
 
   const allRows: RawJoin[] = [];
@@ -68,6 +73,13 @@ export default async function CollectionPage() {
     if (chunk.length < FETCH_CHUNK) break;
     lastId = chunk[chunk.length - 1].id;
   }
+
+  // As a string, because the list has to repeat exactly this view (CollectionList).
+  const initialSearch = new URLSearchParams(
+    Object.entries(await searchParams).flatMap(([key, value]) =>
+      [value ?? []].flat().map((v) => [key, v]),
+    ),
+  ).toString();
 
   // Sort client-side: PostgREST can't order the top-level rows by a column on
   // an embedded relation, and we want the same card's variants (e.g. Foil +
@@ -99,9 +111,9 @@ export default async function CollectionPage() {
     .sort((a, b) => {
       const an = a.card?.name ?? "";
       const bn = b.card?.name ?? "";
-      const byName = an.localeCompare(bn);
+      const byName = compareText(an, bn);
       if (byName !== 0) return byName;
-      return a.variant.localeCompare(b.variant);
+      return compareText(a.variant, b.variant);
     });
 
   return (
@@ -115,7 +127,7 @@ export default async function CollectionPage() {
         <LoadError>{loadFailed("your collection", error)}</LoadError>
       ) : (
         <Suspense fallback={null}>
-          <CollectionList rows={rows} />
+          <CollectionList rows={rows} initialSearch={initialSearch} />
         </Suspense>
       )}
     </PageContent>

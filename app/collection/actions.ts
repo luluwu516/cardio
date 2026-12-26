@@ -100,6 +100,9 @@ export const exportCollectionBackup = defineAction(async (): Promise<
   });
   if (!deckCards.ok) return deckCards;
 
+  if (owned.data.length === 0 && decks.data.length === 0) {
+    return fail("There are no cards, decks or wishlists yet.");
+  }
   return { ok: true, data: buildBackup(owned.data, decks.data, deckCards.data) };
 });
 

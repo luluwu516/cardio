@@ -263,6 +263,7 @@ function SearchInner() {
           <button
             key={g}
             onClick={() => handleGameChange(g)}
+            aria-pressed={game === g}
             disabled={!online}
             className={
               "rounded px-3 py-1 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 " +
@@ -318,6 +319,7 @@ function SearchInner() {
         <label className="flex items-center gap-1 text-xs text-zinc-600 dark:text-zinc-400">
           <span className="hidden sm:inline">Sort by</span>
           <select
+            aria-label="Sort by"
             value={packSort(filters)}
             onChange={(e) => applySortValue(e.target.value)}
             disabled={!online}

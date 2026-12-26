@@ -18,6 +18,7 @@ import {
   type ImportResult,
   type ImportRow,
 } from "@/lib/backup";
+import { isGame } from "@/lib/cards/types";
 import {
   isValidChange,
   outcomeWithoutWrite,
@@ -104,7 +105,7 @@ export const importCollectionBackup = defineAction(async (
   const externalIds = new Set<string>();
   const cardByKey = new Map<string, NonNullable<ReturnType<typeof cardFromRow>>>();
   for (const r of rows) {
-    if ((r.game !== "YGO" && r.game !== "MTG") || !r.external_id) continue;
+    if (!isGame(r.game) || !r.external_id) continue;
     externalIds.add(r.external_id);
     const key = `${r.game}:${r.external_id}`;
     if (cardByKey.has(key)) continue;
@@ -166,7 +167,7 @@ export const importCollectionBackup = defineAction(async (
     if (r.deck) continue;
     const qty = Math.floor(Number(r.quantity));
     if (
-      (r.game !== "YGO" && r.game !== "MTG") ||
+      !isGame(r.game) ||
       !r.external_id ||
       !r.variant ||
       !Number.isFinite(qty) ||

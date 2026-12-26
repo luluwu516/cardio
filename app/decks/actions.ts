@@ -18,7 +18,7 @@ import {
   limitText,
   MAY_BE_SAVED_MESSAGE,
 } from "@/lib/cards/deck";
-import type { Game } from "@/lib/cards/types";
+import { isGame, type Game } from "@/lib/cards/types";
 import {
   isValidChange,
   outcomeWithoutWrite,
@@ -27,10 +27,6 @@ import {
   type QuantityChange,
   type QuantityOutcome,
 } from "@/lib/quantity";
-
-function parseGame(raw: FormDataEntryValue | null): Game | null {
-  return raw === "YGO" || raw === "MTG" ? raw : null;
-}
 
 // Bump a deck's updated_at so the Decks list "Updated …" and its ordering
 // reflect card/note edits, not just renames. deck_cards changes don't touch
@@ -50,8 +46,8 @@ export const createDeck = defineAction(async (
   formData: FormData,
 ): Promise<ActionResult<string>> => {
   const name = limitText(String(formData.get("name") ?? ""), DECK_NAME_MAX);
-  const game = parseGame(formData.get("game"));
-  if (!name || !game) return fail("Enter a name.");
+  const game = String(formData.get("game"));
+  if (!name || !isGame(game)) return fail("Enter a name.");
   const isWishlist = formData.get("type") === "wishlist";
 
   const { supabase, user } = await requireUser();

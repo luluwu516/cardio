@@ -12,7 +12,6 @@ export interface CollectionRow {
   variant: string;
   created_at: string;
   card: {
-    id: string;
     game: Game;
     external_id: string;
     name: string;

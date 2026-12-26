@@ -9,6 +9,7 @@ import { cardPath, savedCopiesChanged } from "@/lib/savedCopies";
 import { useOnlineStatus } from "@/lib/useOnlineStatus";
 import { useQuantityEdits } from "@/lib/useQuantityEdits";
 import { QuantityProblems } from "@/components/QuantityProblems";
+import { QuantityStepper } from "@/components/QuantityStepper";
 import { applyDelta } from "@/app/search/actions";
 
 // Sentinel <option> value: reveal the free-text field so the user can enter a
@@ -107,70 +108,50 @@ export function VariantPicker({
       {open ? (
         <ul className="mt-3 space-y-2 border-t border-zinc-200 pt-3 dark:border-zinc-800">
           {allVariants.map((variant) => {
-            const { quantity, dirty, saving, error } = edits.view(variant);
-            const label = `${name} (${variant})`;
+            const edit = edits.view(variant);
             return (
               <li
                 key={variant}
                 className="grid grid-cols-[1fr_auto] items-center gap-2"
               >
                 <span className="truncate text-sm font-medium">{variant}</span>
-                <div className="flex items-center gap-1">
-                  <button
-                    onClick={() => edits.adjust(variant, label, -1)}
-                    disabled={saving || quantity === 0 || !online}
-                    aria-label="Decrease"
-                    className="h-8 w-8 rounded-md border border-zinc-300 text-sm hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-zinc-700 dark:hover:bg-zinc-800"
-                  >
-                    −
-                  </button>
-                  <span
-                    className={
-                      "w-7 text-center text-sm font-medium tabular-nums " +
-                      (quantity > 0
-                        ? "text-zinc-900 dark:text-zinc-100"
-                        : "text-zinc-500")
-                    }
-                  >
-                    {quantity}
-                  </span>
-                  <button
-                    onClick={() => edits.adjust(variant, label, +1)}
-                    disabled={saving || !online}
-                    aria-label="Increase"
-                    className="h-8 w-8 rounded-md border border-zinc-300 text-sm hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-zinc-700 dark:hover:bg-zinc-800"
-                  >
-                    +
-                  </button>
-                  <button
-                    onClick={() =>
-                      edits.confirm(variant, async (change) => {
-                        const outcome = await callAction(
-                          applyDelta,
-                          game,
-                          externalId,
-                          variant,
-                          change,
-                        );
-                        savedCopiesChanged(
-                          ["/collection", cardPath(game, externalId)],
-                          externalId,
-                        );
-                        return outcome;
-                      })
-                    }
-                    disabled={!dirty || saving || !online}
-                    className="ml-1 rounded-md bg-zinc-900 px-3 py-1 text-xs font-medium text-white hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-white dark:text-black dark:hover:bg-zinc-200"
-                  >
-                    {saving ? "Saving…" : "Confirm"}
-                  </button>
-                </div>
-                {error ? (
+                <QuantityStepper
+                  edit={edit}
+                  online={online}
+                  labels={{ remove: "Decrease", add: "Increase" }}
+                  onAdjust={(sign) =>
+                    edits.adjust(variant, `${name} (${variant})`, sign)
+                  }
+                  onConfirm={() =>
+                    edits.confirm(variant, async (change) => {
+                      const outcome = await callAction(
+                        applyDelta,
+                        game,
+                        externalId,
+                        variant,
+                        change,
+                      );
+                      savedCopiesChanged(
+                        ["/collection", cardPath(game, externalId)],
+                        externalId,
+                      );
+                      return outcome;
+                    })
+                  }
+                  numberClass={
+                    edit.quantity > 0
+                      ? "w-7 text-zinc-900 dark:text-zinc-100"
+                      : "w-7 text-zinc-500"
+                  }
+                  addClass="disabled:cursor-not-allowed disabled:opacity-40"
+                  confirmClass="ml-1 py-1"
+                />
+                {edit.error ? (
                   <p
                     role="alert"
                     className="col-span-2 text-xs text-red-600 dark:text-red-400"
                   >
-                    {error}
+                    {edit.error}
                   </p>
                 ) : null}
               </li>

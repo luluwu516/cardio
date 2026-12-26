@@ -199,3 +199,6 @@ export function useQuantityEdits(quantities: ReadonlyMap<string, number>) {
     dismiss,
   };
 }
+
+/** What one card shows. */
+export type EditView = ReturnType<ReturnType<typeof useQuantityEdits>["view"]>;

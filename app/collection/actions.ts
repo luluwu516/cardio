@@ -3,6 +3,8 @@
 import { revalidatePath } from "next/cache";
 
 import { requireUser } from "@/lib/supabase/auth";
+import { BEFORE_FIRST_ID, PAGE_ROWS, readAll } from "@/lib/supabase/readAll";
+import type { Supabase } from "@/lib/supabase/server";
 import { defineAction, fail, type ActionResult } from "@/lib/actionResult";
 import { loadFailed, saveFailed } from "@/lib/dbError";
 import {
@@ -16,6 +18,7 @@ import {
   type ImportResult,
   type ImportRow,
 } from "@/lib/backup";
+import { isGame } from "@/lib/cards/types";
 import {
   isValidChange,
   outcomeWithoutWrite,
@@ -23,30 +26,10 @@ import {
   type QuantityOutcome,
 } from "@/lib/quantity";
 
-// PostgREST caps each request at 1000 rows, so read in chunks, each starting
-// after the last id of the one before (same as the collection page loader). Not
-// .range(): it counts rows, so deleting one meanwhile would skip another.
-const FETCH_CHUNK = 1000;
-const BEFORE_FIRST_ID = "00000000-0000-0000-0000-000000000000";
-
 const CARD_COLS =
   "card:cards!inner(game, external_id, name, type, frame_type, description, image_url, mana_cost, attribute, raw)";
 
-// Calls `page` with the last row of the page before until a page isn't full.
-async function readAll<T>(
-  page: (
-    last: T | undefined,
-  ) => PromiseLike<{ data: unknown; error: { message: string } | null }>,
-): Promise<ActionResult<T[]>> {
-  const rows: T[] = [];
-  for (;;) {
-    const { data, error } = await page(rows.at(-1));
-    if (error) return fail(loadFailed("everything for the backup", error));
-    const chunk = (data ?? []) as T[];
-    for (const row of chunk) rows.push(row);
-    if (chunk.length < FETCH_CHUNK) return { ok: true, data: rows };
-  }
-}
+const BACKUP = "everything for the backup";
 
 // Any failed read fails the whole backup: a file with rows missing would look
 // complete.
@@ -55,33 +38,33 @@ export const exportCollectionBackup = defineAction(async (): Promise<
 > => {
   const { supabase, user } = await requireUser();
 
-  const owned = await readAll<BackupOwned & { id: string }>((last) =>
+  const owned = await readAll<BackupOwned & { id: string }>(BACKUP, (last) =>
     supabase
       .from("user_cards")
       .select(`id, quantity, variant, created_at, ${CARD_COLS}`)
       .eq("user_id", user.id)
       .gt("id", last?.id ?? BEFORE_FIRST_ID)
       .order("id", { ascending: true })
-      .limit(FETCH_CHUNK),
+      .limit(PAGE_ROWS),
   );
   if (!owned.ok) return owned;
 
   // Before the deck cards, or a deck created in between would look empty.
-  const decks = await readAll<BackupDeck>((last) =>
+  const decks = await readAll<BackupDeck>(BACKUP, (last) =>
     supabase
       .from("decks")
       .select("id, name, game, is_wishlist")
       .eq("user_id", user.id)
       .gt("id", last?.id ?? BEFORE_FIRST_ID)
       .order("id", { ascending: true })
-      .limit(FETCH_CHUNK),
+      .limit(PAGE_ROWS),
   );
   if (!decks.ok) return decks;
 
   // deck_cards has no id, so continue after the last (deck, card, board).
   const deckCards = await readAll<
     BackupDeckCard & { deck_id: string; card_id: string }
-  >((last) => {
+  >(BACKUP, (last) => {
     const query = supabase
       .from("deck_cards")
       .select(
@@ -91,7 +74,7 @@ export const exportCollectionBackup = defineAction(async (): Promise<
       .order("deck_id", { ascending: true })
       .order("card_id", { ascending: true })
       .order("board", { ascending: true })
-      .limit(FETCH_CHUNK);
+      .limit(PAGE_ROWS);
     if (!last) return query;
     const { deck_id: d, card_id: c, board: b } = last;
     return query.or(
@@ -122,7 +105,7 @@ export const importCollectionBackup = defineAction(async (
   const externalIds = new Set<string>();
   const cardByKey = new Map<string, NonNullable<ReturnType<typeof cardFromRow>>>();
   for (const r of rows) {
-    if ((r.game !== "YGO" && r.game !== "MTG") || !r.external_id) continue;
+    if (!isGame(r.game) || !r.external_id) continue;
     externalIds.add(r.external_id);
     const key = `${r.game}:${r.external_id}`;
     if (cardByKey.has(key)) continue;
@@ -184,7 +167,7 @@ export const importCollectionBackup = defineAction(async (
     if (r.deck) continue;
     const qty = Math.floor(Number(r.quantity));
     if (
-      (r.game !== "YGO" && r.game !== "MTG") ||
+      !isGame(r.game) ||
       !r.external_id ||
       !r.variant ||
       !Number.isFinite(qty) ||
@@ -239,7 +222,7 @@ export const importCollectionBackup = defineAction(async (
 // quantities and notes. Decks that exist keep their name, and cards that aren't
 // in the file stay.
 async function restoreDecks(
-  supabase: Awaited<ReturnType<typeof requireUser>>["supabase"],
+  supabase: Supabase,
   userId: string,
   rows: ImportRow[],
   idByKey: Map<string, string>,

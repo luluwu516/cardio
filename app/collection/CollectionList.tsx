@@ -2,17 +2,24 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { mtgPrimaryType } from "@/lib/cards/rawFields";
 import type { Game } from "@/lib/cards/types";
 import { callAction } from "@/lib/actionResult";
-import { changeView, readView, viewUrl } from "@/lib/collectionView";
+import {
+  changeView,
+  hasAdvanced,
+  NO_ADVANCED,
+  readView,
+  viewUrl,
+} from "@/lib/collectionView";
 import { compareText } from "@/lib/compareText";
-import { csvEscape, downloadBlob, ymd } from "@/lib/csv";
+import { csvEscape, downloadCsv, ymd } from "@/lib/csv";
 import { cardPath, savedCopiesChanged } from "@/lib/savedCopies";
 import { nameMatcher } from "@/lib/searchText";
 import { straightQuotes } from "@/lib/straightQuotes";
+import { useHydrated } from "@/lib/useHydrated";
 import { useQuantityEdits } from "@/lib/useQuantityEdits";
 import { QuantityProblems } from "@/components/QuantityProblems";
 
@@ -110,8 +117,6 @@ function colorsMatch(cardColors: string[], filter: string): boolean {
   return true;
 }
 
-const neverChanges = () => () => {};
-
 // ─── Component ──────────────────────────────────────────────────────────────
 
 /** `initialSearch` is the query string the server rendered. The first render must
@@ -134,11 +139,7 @@ export function CollectionList({
   const patch = (p: Partial<CollectionState>) =>
     setState((prev) => changeView(prev, p));
 
-  const hydrated = useSyncExternalStore(
-    neverChanges,
-    () => true,
-    () => false,
-  );
+  const hydrated = useHydrated();
   const [followsUrl, setFollowsUrl] = useState(false);
   if (hydrated && !followsUrl) {
     setFollowsUrl(true);
@@ -177,28 +178,7 @@ export function CollectionList({
     if (g === gameFilter) return;
     // Switching games clears the advanced filters — most are game-specific,
     // and even shared ones (Type) won't match the other game's vocabulary.
-    patch({
-      gameFilter: g,
-      typeFilter: "",
-      keywordFilter: "",
-      variantFilter: "",
-      attributeFilter: "",
-      raceFilter: "",
-      levelFilter: "",
-      colorsFilter: "",
-    });
-  }
-
-  function resetAdvanced() {
-    patch({
-      typeFilter: "",
-      keywordFilter: "",
-      variantFilter: "",
-      attributeFilter: "",
-      raceFilter: "",
-      levelFilter: "",
-      colorsFilter: "",
-    });
+    patch({ gameFilter: g, ...NO_ADVANCED });
   }
 
   // Dropdown options are scoped to the current game and to what the user
@@ -300,7 +280,7 @@ export function CollectionList({
     if (subset.length === 0) return;
     const csv = buildCollectionCsv(subset);
     const filename = `cardio-${game.toLowerCase()}-collection-${ymd(new Date())}.csv`;
-    downloadBlob(csv, filename, "text/csv;charset=utf-8");
+    downloadCsv(csv, filename);
   }
 
   // Full restore backup: fetches the complete card data (incl. raw) server-side
@@ -314,11 +294,7 @@ export function CollectionList({
     setBackupMsg(null);
     try {
       const csv = await callAction(exportCollectionBackup);
-      downloadBlob(
-        csv,
-        `cardio-backup-${ymd(new Date())}.csv`,
-        "text/csv;charset=utf-8",
-      );
+      downloadCsv(csv, `cardio-backup-${ymd(new Date())}.csv`);
       // A download is near-invisible on mobile (it lands in Files), so confirm.
       setBackupMsg("Backup downloaded ✓");
       setTimeout(() => setBackupMsg(null), 4000);
@@ -341,15 +317,7 @@ export function CollectionList({
     }
     return { ygoCount: ygo, mtgCount: mtg };
   }, [rows]);
-  const advancedActive = !!(
-    typeFilter ||
-    keywordFilter ||
-    variantFilter ||
-    attributeFilter ||
-    raceFilter ||
-    levelFilter ||
-    colorsFilter
-  );
+  const advancedActive = hasAdvanced(state);
 
   const shownIds = new Set(pageRows.map((r) => r.id));
   const problems = (
@@ -406,7 +374,7 @@ export function CollectionList({
             patch={patch}
             options={options}
             advancedActive={advancedActive}
-            onReset={resetAdvanced}
+            onReset={() => patch(NO_ADVANCED)}
           />
         </div>
       ) : null}
@@ -432,7 +400,7 @@ export function CollectionList({
               <CollectionItem
                 key={row.id}
                 row={row}
-                {...edits.view(row.id)}
+                edit={edits.view(row.id)}
                 onAdjust={(sign) =>
                   edits.adjust(row.id, `${row.card?.name} (${row.variant})`, sign)
                 }

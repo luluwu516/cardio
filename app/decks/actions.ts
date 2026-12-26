@@ -3,9 +3,10 @@
 import { revalidatePath } from "next/cache";
 
 import { requireUser } from "@/lib/supabase/auth";
+import type { Supabase } from "@/lib/supabase/server";
 import { defineAction, fail, type ActionResult } from "@/lib/actionResult";
 import { loadFailed, notSaved, saveFailed } from "@/lib/dbError";
-import { fetchCardRow } from "@/lib/cards/upsert";
+import { ensureCard } from "@/lib/cards/upsert";
 import {
   boardForCard,
   buylistName,
@@ -17,7 +18,7 @@ import {
   limitText,
   MAY_BE_SAVED_MESSAGE,
 } from "@/lib/cards/deck";
-import type { Game } from "@/lib/cards/types";
+import { isGame, type Game } from "@/lib/cards/types";
 import {
   isValidChange,
   outcomeWithoutWrite,
@@ -27,15 +28,11 @@ import {
   type QuantityOutcome,
 } from "@/lib/quantity";
 
-function parseGame(raw: FormDataEntryValue | null): Game | null {
-  return raw === "YGO" || raw === "MTG" ? raw : null;
-}
-
 // Bump a deck's updated_at so the Decks list "Updated …" and its ordering
 // reflect card/note edits, not just renames. deck_cards changes don't touch
 // the decks row on their own, so the updated_at trigger never fires for them.
 async function touchDeck(
-  supabase: Awaited<ReturnType<typeof requireUser>>["supabase"],
+  supabase: Supabase,
   deckId: string,
 ) {
   await supabase
@@ -49,8 +46,8 @@ export const createDeck = defineAction(async (
   formData: FormData,
 ): Promise<ActionResult<string>> => {
   const name = limitText(String(formData.get("name") ?? ""), DECK_NAME_MAX);
-  const game = parseGame(formData.get("game"));
-  if (!name || !game) return fail("Enter a name.");
+  const game = String(formData.get("game"));
+  if (!name || !isGame(game)) return fail("Enter a name.");
   const isWishlist = formData.get("type") === "wishlist";
 
   const { supabase, user } = await requireUser();
@@ -114,42 +111,12 @@ export const changeDeckCardQuantity = defineAction(async (
   if (!deck) return fail("Deck not found");
   if (deck.game !== game) return fail("Card game does not match deck game");
 
-  // Locate (or create) the master card row.
-  const { data: existingCard, error: cardError } = await supabase
-    .from("cards")
-    .select("id, type")
-    .eq("game", game)
-    .eq("external_id", externalId)
-    .maybeSingle();
-  if (cardError) return fail(notSaved(cardError));
-  let cardId = existingCard?.id ?? null;
-  let cardType: string | null = existingCard?.type ?? null;
-
-  if (!cardId) {
-    // No card row means no deck has it, so only a first copy may create it.
-    if (planWrite(change) !== "insert") {
-      return { ok: true, data: outcomeWithoutWrite(target, undefined) };
-    }
-    const fetched = await fetchCardRow(game, externalId);
-    if (!fetched.ok) return fetched;
-    const row = fetched.data;
-    // Insert if missing — never update a shared card row (RLS forbids update).
-    const { error } = await supabase
-      .from("cards")
-      .upsert(row, { onConflict: "game,external_id", ignoreDuplicates: true });
-    if (error) return fail(notSaved(error));
-    // Re-select the id: ignoreDuplicates returns nothing on the race where
-    // another client inserted the same new card first.
-    const { data: card, error: selError } = await supabase
-      .from("cards")
-      .select("id")
-      .eq("game", game)
-      .eq("external_id", externalId)
-      .single();
-    if (selError) return fail(notSaved(selError));
-    cardId = card.id;
-    cardType = row.type;
-  }
+  // No card row means no deck has it, so only a first copy may create it.
+  const plan = planWrite(change);
+  const card = await ensureCard(supabase, game, externalId, plan === "insert");
+  if (!card.ok) return card;
+  if (!card.data) return { ok: true, data: outcomeWithoutWrite(target, undefined) };
+  const cardId = card.data.id;
 
   // If the card already lives on a board in this deck, keep that board so we
   // don't ever orphan a row in main while creating a duplicate on extra (or
@@ -165,11 +132,10 @@ export const changeDeckCardQuantity = defineAction(async (
 
   const board: "main" | "extra" =
     (existing?.board as "main" | "extra" | undefined) ??
-    (deck.is_wishlist ? "main" : boardForCard(game, cardType));
+    (deck.is_wishlist ? "main" : boardForCard(game, card.data.type));
 
   // Comparing and writing in one query leaves no gap for another device.
   const table = supabase.from("deck_cards");
-  const plan = planWrite(change);
   const { data: written, error } =
     plan === "insert"
       ? await table
@@ -251,7 +217,7 @@ export const setWishlistNote = defineAction(async (
 // are nested in the same query, because a list of card ids makes the URL too long
 // at about 400 cards; RLS leaves out other users' rows.
 async function missingCardsOf(
-  supabase: Awaited<ReturnType<typeof requireUser>>["supabase"],
+  supabase: Supabase,
   userId: string,
   sourceDeckId: string,
 ): Promise<

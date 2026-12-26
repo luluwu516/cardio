@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 
+import { compareText } from "@/lib/compareText";
 import { loadFailed } from "@/lib/dbError";
 import { renderTime } from "@/lib/renderTime";
 import { createClient } from "@/lib/supabase/server";
@@ -8,7 +9,7 @@ import { LoadError } from "@/components/LoadError";
 import { PageContent } from "@/components/PageContent";
 import { SavedCopyNotice } from "@/components/SavedCopyNotice";
 import { getScryfallByIds } from "@/lib/cards/scryfall";
-import { getYgoByIds } from "@/lib/cards/ygoprodeck";
+import { getYgoBanlist, getYgoByIds } from "@/lib/cards/ygoprodeck";
 import { applyAlias } from "@/lib/cards/aliases";
 import type { Game } from "@/lib/cards/types";
 import { DeckEditor, type DeckCardDisplay } from "./DeckEditor";
@@ -18,10 +19,7 @@ interface Deck {
   id: string;
   name: string;
   game: Game;
-  format: string | null;
   is_wishlist: boolean;
-  created_at: string;
-  updated_at: string;
 }
 
 interface JoinedDeckCard {
@@ -32,7 +30,6 @@ interface JoinedDeckCard {
     id: string;
     external_id: string;
     name: string;
-    type: string | null;
     image_url: string | null;
     game: Game;
     set_name: string | null;
@@ -72,30 +69,6 @@ function ygoViolation(inDeck: number, banTcg: string | null): string | null {
     default:
       return "Max 3 copies per deck";
   }
-}
-
-// Fresh banlist > cached banlist_info on each card.raw, because the YGOPRODeck
-// payload we cached when the card first hit the collection has the banlist
-// state at *that* moment — but Konami publishes new banlists quarterly.
-async function fetchYgoBanlist(): Promise<Map<string, string>> {
-  const out = new Map<string, string>();
-  try {
-    const res = await fetch(
-      "https://db.ygoprodeck.com/api/v7/cardinfo.php?banlist=tcg",
-      { signal: AbortSignal.timeout(8000), next: { revalidate: 86400 } },
-    );
-    if (!res.ok) return out;
-    const json = (await res.json()) as {
-      data?: Array<{ id: number; banlist_info?: { ban_tcg?: string } }>;
-    };
-    for (const c of json.data ?? []) {
-      const tag = c.banlist_info?.ban_tcg;
-      if (tag) out.set(String(c.id), tag);
-    }
-  } catch {
-    // banlist check just becomes a no-op
-  }
-  return out;
 }
 
 function parsePrice(raw: unknown): number | null {
@@ -140,7 +113,7 @@ export default async function DeckEditorPage({
   // Round-trip 1: just the deck row — everything else fans out from its id/game.
   const { data: deckRow, error: deckError } = await supabase
     .from("decks")
-    .select("id, name, game, format, is_wishlist, created_at, updated_at")
+    .select("id, name, game, is_wishlist")
     .eq("id", id)
     .maybeSingle();
   // 22P02: the id in the URL isn't a UUID, so no such deck can exist.
@@ -155,7 +128,7 @@ export default async function DeckEditorPage({
   // (they're a shopping list, not a legal deck), and MTG has none here.
   const ygoBanlistPromise =
     deck.game === "YGO" && !deck.is_wishlist
-      ? fetchYgoBanlist()
+      ? getYgoBanlist()
       : Promise.resolve(new Map<string, string>());
 
   // Round-trip 2: deck contents. Owned counts are nested rather than looked up by
@@ -163,7 +136,7 @@ export default async function DeckEditorPage({
   const { data: rawDeckCards, error: cardsError } = await supabase
     .from("deck_cards")
     .select(
-      "quantity, board, note, card:cards!inner(id, external_id, name, type, image_url, game, set_name, raw, user_cards(quantity))",
+      "quantity, board, note, card:cards!inner(id, external_id, name, image_url, game, set_name, raw, user_cards(quantity))",
     )
     .eq("deck_id", deck.id);
   if (cardsError) return <DeckLoadError error={cardsError} />;
@@ -210,7 +183,6 @@ export default async function DeckEditorPage({
       externalId: c.external_id,
       game: c.game,
       name: applyAlias(c.game, c.external_id, c.name),
-      type: c.type,
       setName: c.set_name,
       image_url: c.image_url,
       inDeck: dc.quantity,
@@ -228,12 +200,12 @@ export default async function DeckEditorPage({
   const mainCards: DeckCardDisplay[] = deckCards
     .filter((dc) => dc.board === "main")
     .map(toDisplay)
-    .sort((a, b) => a.name.localeCompare(b.name));
+    .sort((a, b) => compareText(a.name, b.name));
 
   const extraCards: DeckCardDisplay[] = deckCards
     .filter((dc) => dc.board === "extra")
     .map(toDisplay)
-    .sort((a, b) => a.name.localeCompare(b.name));
+    .sort((a, b) => compareText(a.name, b.name));
 
   // For a normal deck, offer to push its buylist into an existing wishlist of
   // the same game. (Wishlists themselves don't show that action.)

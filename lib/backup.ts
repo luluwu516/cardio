@@ -10,6 +10,7 @@ import {
   pickYgoLevel,
   pickYgoRace,
 } from "./cards/rawFields";
+import { isGame } from "./cards/types";
 import type { CardRow } from "./cards/upsert";
 
 // Full self-contained backup of the user's collection, decks and wishlists.
@@ -237,7 +238,7 @@ export function cardFromRow(
   row: ImportRow,
 ): (Omit<CardRow, "raw"> & { raw: unknown }) | null {
   const { game, raw } = row;
-  if ((game !== "YGO" && game !== "MTG") || !row.external_id || !hasCardData(row))
+  if (!isGame(game) || !row.external_id || !hasCardData(row))
     return null;
   // Backups made before double-faced cards were read correctly have these
   // columns blank, but their `raw` is complete.
@@ -288,7 +289,7 @@ export function readDeckRow(row: ImportRow): DeckRow | null {
   if (
     !UUID.test(id) ||
     !name ||
-    (game !== "YGO" && game !== "MTG") ||
+    !isGame(game) ||
     (wishlist !== "true" && wishlist !== "false")
   ) {
     return null;

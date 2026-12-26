@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useState } from "react";
 
+import { QuantityStepper } from "@/components/QuantityStepper";
 import { SearchInput } from "@/components/SearchInput";
 import type { Game } from "@/lib/cards/types";
 import type { useQuantityEdits } from "@/lib/useQuantityEdits";
@@ -165,13 +166,8 @@ export function DeckSearch({
       <ul className="space-y-2">
         {search.hits.map((hit) => {
           const key = hit.external_id;
-          const {
-            quantity: displayQty,
-            dirty,
-            saving: isCommitting,
-            error: saveError,
-          } = edits.view(key);
-          const alreadyInDeck = displayQty > 0;
+          const edit = edits.view(key);
+          const alreadyInDeck = edit.quantity > 0;
           return (
             <li
               key={`${hit.game}:${key}`}
@@ -213,54 +209,34 @@ export function DeckSearch({
                       {alreadyInDeck ? (
                         <span className="text-emerald-700 dark:text-emerald-300">
                           {" "}
-                          · {isWishlist ? "on wishlist" : "in deck"} {displayQty}
+                          · {isWishlist ? "on wishlist" : "in deck"} {edit.quantity}
                         </span>
                       ) : null}
                     </p>
                   </Link>
-                  <div className="flex shrink-0 items-center gap-1 self-end sm:self-auto">
-                    <button
-                      onClick={() => edits.adjust(key, hit.name, -1)}
-                      disabled={isCommitting || displayQty === 0 || !online}
-                      aria-label={`Remove one from ${kind}`}
-                      className="h-8 w-8 rounded-md border border-zinc-300 text-sm hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-zinc-700 dark:hover:bg-zinc-800"
-                    >
-                      −
-                    </button>
-                    <span
-                      className={
-                        "w-6 text-center text-sm font-medium tabular-nums " +
-                        (displayQty > 0
-                          ? "text-zinc-900 dark:text-zinc-100"
-                          : "text-zinc-500")
-                      }
-                    >
-                      {displayQty}
-                    </span>
-                    <button
-                      onClick={() => edits.adjust(key, hit.name, +1)}
-                      disabled={isCommitting || !online}
-                      aria-label={`Add one to ${kind}`}
-                      className="h-8 w-8 rounded-md border border-zinc-300 text-sm hover:bg-zinc-100 disabled:opacity-60 dark:border-zinc-700 dark:hover:bg-zinc-800"
-                    >
-                      +
-                    </button>
-                    <button
-                      onClick={() => onConfirm(key)}
-                      disabled={!dirty || isCommitting || !online}
-                      className="ml-1 h-8 rounded-md bg-zinc-900 px-3 text-xs font-medium text-white hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-white dark:text-black dark:hover:bg-zinc-200"
-                    >
-                      {isCommitting ? "Saving…" : "Confirm"}
-                    </button>
-                  </div>
+                  <QuantityStepper
+                    edit={edit}
+                    online={online}
+                    labels={{
+                      remove: `Remove one from ${kind}`,
+                      add: `Add one to ${kind}`,
+                    }}
+                    onAdjust={(sign) => edits.adjust(key, hit.name, sign)}
+                    onConfirm={() => onConfirm(key)}
+                    numberClass={
+                      alreadyInDeck
+                        ? "w-6 text-zinc-900 dark:text-zinc-100"
+                        : "w-6 text-zinc-500"
+                    }
+                  />
                 </div>
               </div>
-              {saveError ? (
+              {edit.error ? (
                 <p
                   role="alert"
                   className="text-xs text-red-600 dark:text-red-400"
                 >
-                  {saveError}
+                  {edit.error}
                 </p>
               ) : null}
             </li>

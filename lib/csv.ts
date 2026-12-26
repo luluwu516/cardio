@@ -1,6 +1,5 @@
 // CSV + file-download helpers shared by the collection export and the backup.
-// The code that decides which columns to write stays with each of them; only
-// these mechanical bits are shared.
+// The code that decides which columns to write stays with each of them.
 
 /** Quote a CSV field when it contains a comma, quote, or newline. */
 export function csvEscape(value: string | number | null | undefined): string {
@@ -13,17 +12,6 @@ export function csvEscape(value: string | number | null | undefined): string {
 export function ymd(d: Date): string {
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}`;
-}
-
-/** Slugify a user-supplied name into a filesystem-safe filename fragment. */
-export function safeFilename(name: string, fallback = "export"): string {
-  return (
-    name
-      .normalize("NFKD")
-      .replace(/[^A-Za-z0-9_-]+/g, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, 60) || fallback
-  );
 }
 
 // Parse CSV text into rows of fields (RFC-4180): handles quoted fields that
@@ -80,9 +68,9 @@ export function parseCsv(text: string): string[][] {
   return rows;
 }
 
-/** Trigger a browser download of in-memory content. Client-only (uses DOM). */
-export function downloadBlob(content: string, filename: string, mime: string) {
-  const blob = new Blob([content], { type: mime });
+/** Trigger a browser download of a CSV. Client-only (uses DOM). */
+export function downloadCsv(content: string, filename: string) {
+  const blob = new Blob([content], { type: "text/csv;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;

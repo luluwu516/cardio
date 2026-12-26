@@ -17,7 +17,14 @@ import {
   writeFiltersToParams,
   type SearchFilters,
 } from "@/lib/cards/filters";
-import { MTG_COLOR_CHIPS, toggleColor as toggleColorChip } from "@/lib/cards/mtgColors";
+import { ColorChips } from "@/components/ColorChips";
+import {
+  FilterField,
+  inputCls,
+  NumberField,
+  SelectField,
+  TextField,
+} from "@/components/FilterFields";
 import { SearchInput } from "@/components/SearchInput";
 import { useOnlineStatus } from "@/lib/useOnlineStatus";
 import { useSearchResults, type SearchRequest } from "@/lib/useSearchResults";
@@ -195,7 +202,7 @@ function SearchInner() {
     setCommitted((prev) => commit(g, prev.query, {}));
   }
 
-  function setField(key: keyof SearchFilters, value: string | undefined) {
+  function setField(key: keyof SearchFilters, value: string) {
     setFilters((prev) => {
       const next = { ...prev };
       if (!value) {
@@ -223,16 +230,6 @@ function SearchInner() {
     };
     setFilters(mutate);
     setCommitted((prev) => commit(prev.game, prev.query, mutate(prev.filters)));
-  }
-
-  function toggleColor(c: string) {
-    setFilters((prev) => {
-      const nextStr = toggleColorChip(prev.colors ?? "", c);
-      const next = { ...prev };
-      if (nextStr) next.colors = nextStr;
-      else delete next.colors;
-      return next;
-    });
   }
 
   function submitAll() {
@@ -337,16 +334,9 @@ function SearchInner() {
       {showAdvanced ? (
         <section className="mb-4 rounded-lg border border-zinc-300 bg-white p-3 shadow-sm dark:border-zinc-700 dark:bg-zinc-900">
           {game === "YGO" ? (
-            <YgoFilterPanel
-              filters={filters}
-              onField={setField}
-            />
+            <YgoFilterPanel filters={filters} onField={setField} />
           ) : (
-            <MtgFilterPanel
-              filters={filters}
-              onField={setField}
-              onToggleColor={toggleColor}
-            />
+            <MtgFilterPanel filters={filters} onField={setField} />
           )}
           <div className="mt-3 flex items-center justify-end gap-2 border-t border-zinc-200 pt-3 dark:border-zinc-800">
             <button
@@ -401,8 +391,7 @@ function SearchInner() {
           const owned = hit.owned;
           const detailHref = `/cards/${hit.game}/${encodeURIComponent(hit.external_id)}`;
           // When the user clicks "Add" from a card not yet in their collection
-          // the detail page should land with the variant picker pre-opened
-          // and the default variant (Common / Nonfoil) primed to +1.
+          // the detail page should land with the variant picker pre-opened.
           const addHref = `${detailHref}?action=add`;
 
           return (
@@ -460,170 +449,54 @@ function SearchInner() {
   );
 }
 
-function FilterField({
-  label,
-  children,
-}: {
-  label: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <label className="block">
-      <span className="mb-1 block text-xs font-medium text-zinc-700 dark:text-zinc-300">
-        {label}
-      </span>
-      {children}
-    </label>
-  );
+interface PanelProps {
+  filters: SearchFilters;
+  onField: (key: keyof SearchFilters, value: string) => void;
 }
 
-const inputCls =
-  "w-full rounded-md border border-zinc-300 bg-white px-2 py-1.5 text-sm outline-none focus:border-zinc-500 dark:border-zinc-700 dark:bg-zinc-900";
+/** What a field for `key` needs. */
+function fieldOf({ filters, onField }: PanelProps, key: keyof SearchFilters) {
+  return {
+    value: filters[key] ?? "",
+    onChange: (value: string) => onField(key, value),
+  };
+}
 
-function YgoFilterPanel({
-  filters,
-  onField,
-}: {
-  filters: SearchFilters;
-  onField: (k: keyof SearchFilters, v: string | undefined) => void;
-}) {
+function YgoFilterPanel(props: PanelProps) {
+  const field = (key: keyof SearchFilters) => fieldOf(props, key);
   return (
     <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-      <FilterField label="Type">
-        <select
-          value={filters.type ?? ""}
-          onChange={(e) => onField("type", e.target.value || undefined)}
-          className={inputCls}
-        >
-          <option value="">Any</option>
-          {YGO_TYPES.map((t) => (
-            <option key={t} value={t}>
-              {t}
-            </option>
-          ))}
-        </select>
-      </FilterField>
-      <FilterField label="Attribute">
-        <select
-          value={filters.attribute ?? ""}
-          onChange={(e) => onField("attribute", e.target.value || undefined)}
-          className={inputCls}
-        >
-          <option value="">Any</option>
-          {YGO_ATTRIBUTES.map((a) => (
-            <option key={a} value={a}>
-              {a}
-            </option>
-          ))}
-        </select>
-      </FilterField>
-      <FilterField label="Race">
-        <input
-          type="text"
-          value={filters.race ?? ""}
-          onChange={(e) => onField("race", e.target.value || undefined)}
-          placeholder="e.g. Dragon"
-          className={inputCls}
-        />
-      </FilterField>
-      <FilterField label="Level">
-        <input
-          type="number"
-          inputMode="numeric"
-          min={0}
-          max={12}
-          value={filters.level ?? ""}
-          onChange={(e) => onField("level", e.target.value || undefined)}
-          placeholder="0–12"
-          className={inputCls}
-        />
-      </FilterField>
-      <FilterField label="Set">
-        <input
-          type="text"
-          value={filters.set ?? ""}
-          onChange={(e) => onField("set", e.target.value || undefined)}
-          placeholder="e.g. Chaos Origins"
-          className={inputCls}
-        />
-      </FilterField>
-      <FilterField label="Keyword">
-        <input
-          type="text"
-          value={filters.desc ?? ""}
-          onChange={(e) => onField("desc", e.target.value || undefined)}
-          placeholder="e.g. negate"
-          className={inputCls}
-        />
-      </FilterField>
+      <SelectField label="Type" options={YGO_TYPES} {...field("type")} />
+      <SelectField
+        label="Attribute"
+        options={YGO_ATTRIBUTES}
+        {...field("attribute")}
+      />
+      <TextField label="Race" placeholder="e.g. Dragon" {...field("race")} />
+      <NumberField label="Level" max={12} placeholder="0–12" {...field("level")} />
+      <TextField label="Set" placeholder="e.g. Chaos Origins" {...field("set")} />
+      <TextField label="Keyword" placeholder="e.g. negate" {...field("desc")} />
       {/* sm+ row-fillers so ATK/DEF wrap to their own row instead of trailing
           behind Set / Keyword. */}
       <div className="hidden sm:block" aria-hidden />
       <div className="hidden sm:block" aria-hidden />
-      <FilterField label="ATK ≥">
-        <input
-          type="number"
-          inputMode="numeric"
-          min={0}
-          max={5000}
-          value={filters.atkMin ?? ""}
-          onChange={(e) => onField("atkMin", e.target.value || undefined)}
-          className={inputCls}
-        />
-      </FilterField>
-      <FilterField label="ATK ≤">
-        <input
-          type="number"
-          inputMode="numeric"
-          min={0}
-          max={5000}
-          value={filters.atkMax ?? ""}
-          onChange={(e) => onField("atkMax", e.target.value || undefined)}
-          className={inputCls}
-        />
-      </FilterField>
-      <FilterField label="DEF ≥">
-        <input
-          type="number"
-          inputMode="numeric"
-          min={0}
-          max={5000}
-          value={filters.defMin ?? ""}
-          onChange={(e) => onField("defMin", e.target.value || undefined)}
-          className={inputCls}
-        />
-      </FilterField>
-      <FilterField label="DEF ≤">
-        <input
-          type="number"
-          inputMode="numeric"
-          min={0}
-          max={5000}
-          value={filters.defMax ?? ""}
-          onChange={(e) => onField("defMax", e.target.value || undefined)}
-          className={inputCls}
-        />
-      </FilterField>
+      <NumberField label="ATK ≥" max={5000} {...field("atkMin")} />
+      <NumberField label="ATK ≤" max={5000} {...field("atkMax")} />
+      <NumberField label="DEF ≥" max={5000} {...field("defMin")} />
+      <NumberField label="DEF ≤" max={5000} {...field("defMax")} />
     </div>
   );
 }
 
-function MtgFilterPanel({
-  filters,
-  onField,
-  onToggleColor,
-}: {
-  filters: SearchFilters;
-  onField: (k: keyof SearchFilters, v: string | undefined) => void;
-  onToggleColor: (color: string) => void;
-}) {
-  const colors = filters.colors ?? "";
+function MtgFilterPanel(props: PanelProps) {
+  const field = (key: keyof SearchFilters) => fieldOf(props, key);
+  const type = field("type");
   return (
     <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
       <FilterField label="Type">
         <select
-          value={filters.type ?? ""}
-          onChange={(e) => onField("type", e.target.value || undefined)}
+          value={type.value}
+          onChange={(e) => type.onChange(e.target.value)}
           className={inputCls}
         >
           <option value="">Any</option>
@@ -634,122 +507,19 @@ function MtgFilterPanel({
           ))}
         </select>
       </FilterField>
-      <FilterField label="Set">
-        <input
-          type="text"
-          value={filters.set ?? ""}
-          onChange={(e) => onField("set", e.target.value || undefined)}
-          placeholder="e.g. Lorwyn Eclipsed"
-          className={inputCls}
-        />
-      </FilterField>
-      <FilterField label="Keyword">
-        <input
-          type="text"
-          value={filters.desc ?? ""}
-          onChange={(e) => onField("desc", e.target.value || undefined)}
-          placeholder="e.g. draw a card"
-          className={inputCls}
-        />
-      </FilterField>
+      <TextField label="Set" placeholder="e.g. Lorwyn Eclipsed" {...field("set")} />
+      <TextField label="Keyword" placeholder="e.g. draw a card" {...field("desc")} />
       <div className="col-span-2 sm:col-span-4">
         <FilterField label="Colors">
-          <div className="flex gap-1">
-            {MTG_COLOR_CHIPS.map((c) => {
-              const active = colors.includes(c);
-              return (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() => onToggleColor(c)}
-                  aria-pressed={active}
-                  aria-label={`Toggle ${c}`}
-                  className={
-                    "flex h-9 flex-1 items-center justify-center rounded-md border transition-colors " +
-                    (active
-                      ? "border-zinc-900 bg-zinc-200 ring-2 ring-zinc-900 ring-offset-1 dark:border-white dark:bg-zinc-700 dark:ring-white"
-                      : "border-zinc-300 bg-white hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:hover:bg-zinc-800")
-                  }
-                >
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={`https://svgs.scryfall.io/card-symbols/${c}.svg`}
-                    alt={c}
-                    width={22}
-                    height={22}
-                  />
-                </button>
-              );
-            })}
-          </div>
+          <ColorChips {...field("colors")} />
         </FilterField>
       </div>
-      <FilterField label="Mana value ≥">
-        <input
-          type="number"
-          inputMode="numeric"
-          min={0}
-          max={16}
-          value={filters.cmcMin ?? ""}
-          onChange={(e) => onField("cmcMin", e.target.value || undefined)}
-          className={inputCls}
-        />
-      </FilterField>
-      <FilterField label="Mana value ≤">
-        <input
-          type="number"
-          inputMode="numeric"
-          min={0}
-          max={16}
-          value={filters.cmcMax ?? ""}
-          onChange={(e) => onField("cmcMax", e.target.value || undefined)}
-          className={inputCls}
-        />
-      </FilterField>
-      <FilterField label="Power ≥">
-        <input
-          type="number"
-          inputMode="numeric"
-          min={0}
-          max={20}
-          value={filters.powerMin ?? ""}
-          onChange={(e) => onField("powerMin", e.target.value || undefined)}
-          className={inputCls}
-        />
-      </FilterField>
-      <FilterField label="Power ≤">
-        <input
-          type="number"
-          inputMode="numeric"
-          min={0}
-          max={20}
-          value={filters.powerMax ?? ""}
-          onChange={(e) => onField("powerMax", e.target.value || undefined)}
-          className={inputCls}
-        />
-      </FilterField>
-      <FilterField label="Toughness ≥">
-        <input
-          type="number"
-          inputMode="numeric"
-          min={0}
-          max={20}
-          value={filters.toughMin ?? ""}
-          onChange={(e) => onField("toughMin", e.target.value || undefined)}
-          className={inputCls}
-        />
-      </FilterField>
-      <FilterField label="Toughness ≤">
-        <input
-          type="number"
-          inputMode="numeric"
-          min={0}
-          max={20}
-          value={filters.toughMax ?? ""}
-          onChange={(e) => onField("toughMax", e.target.value || undefined)}
-          className={inputCls}
-        />
-      </FilterField>
+      <NumberField label="Mana value ≥" max={16} {...field("cmcMin")} />
+      <NumberField label="Mana value ≤" max={16} {...field("cmcMax")} />
+      <NumberField label="Power ≥" max={20} {...field("powerMin")} />
+      <NumberField label="Power ≤" max={20} {...field("powerMax")} />
+      <NumberField label="Toughness ≥" max={20} {...field("toughMin")} />
+      <NumberField label="Toughness ≤" max={20} {...field("toughMax")} />
     </div>
   );
 }

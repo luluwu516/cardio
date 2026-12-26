@@ -15,7 +15,7 @@ const MAY_BE_SAVED =
 
 /** Logs the error without personal data. `details` and `hint` are left out because
  *  they can hold whole rows, and so is the rejected value that Postgres quotes. */
-export function logError(error: unknown) {
+function logError(error: unknown) {
   const { code, message } = error as CallError;
   const text = String(message).replace(/: "[^]*"/, ': "…"').slice(0, 200);
   console.error("[cardio]", code || "no code", text);

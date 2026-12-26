@@ -1,9 +1,12 @@
+import { compareText } from "../compareText";
+
 const BASE = "https://db.ygoprodeck.com/api/v7";
 
 // Abort upstream calls that hang so a slow YGOPRODeck can't stall a request
 // (the deck page waits for prices before it can show anything).
 const FETCH_TIMEOUT_MS = 8000;
 
+/** The parts of the API's card that the app reads. `cards.raw` keeps all of it. */
 export interface YgoCard {
   id: number; // passcode
   name: string;
@@ -17,33 +20,22 @@ export interface YgoCard {
   linkval?: number; // Link monsters only
   archetype?: string;
   card_images: Array<{
-    id: number;
     image_url: string;
-    image_url_small: string;
   }>;
   card_sets?: Array<{
     set_name: string;
-    set_code: string;
     set_rarity?: string;
-    set_price?: string;
   }>;
   card_prices?: Array<{
     tcgplayer_price: string;
-    cardmarket_price: string;
-    coolstuffinc_price: string;
-    ebay_price: string;
-    amazon_price: string;
   }>;
   banlist_info?: {
     ban_tcg?: string;
-    ban_ocg?: string;
-    ban_goat?: string;
   };
 }
 
 interface YgoSearchResponse {
   data?: YgoCard[];
-  error?: string;
 }
 
 export interface YgoSearchFilters {
@@ -66,8 +58,6 @@ export interface YgoSearchFilters {
 const isAtMost = (value: number | null | undefined, max: number) =>
   value != null && value >= 0 && value <= max;
 
-const byName = new Intl.Collator("en").compare;
-
 /** The number to sort by, or null when the card has none: Spells and Traps, "?"
  *  (sent as -1), and Link monsters, whose level is sent as 0. */
 function sortValue(c: YgoCard, field: "atk" | "def" | "level"): number | null {
@@ -86,7 +76,7 @@ function sortYgo(
 ): YgoCard[] {
   const sign = dir === "desc" ? -1 : 1;
   if (field === "name") {
-    return [...cards].sort((a, b) => sign * byName(a.name, b.name));
+    return [...cards].sort((a, b) => sign * compareText(a.name, b.name));
   }
   if (field !== "atk" && field !== "def" && field !== "level") return cards;
   return [...cards].sort((a, b) => {
@@ -97,7 +87,7 @@ function sortYgo(
       if (y === null) return -1;
       return sign * (x - y);
     }
-    return byName(a.name, b.name);
+    return compareText(a.name, b.name);
   });
 }
 
@@ -254,6 +244,27 @@ export async function getYgoByIds(passcodes: string[]): Promise<YgoCard[]> {
   } catch {
     return [];
   }
+}
+
+/** Each card's place on the current TCG banlist, by passcode. Not read from the
+ *  cached `raw`, which has the list from the day the card was cached: Konami
+ *  publishes a new one every quarter. Empty when it can't be loaded, so nothing is
+ *  flagged; it never throws. */
+export async function getYgoBanlist(): Promise<Map<string, string>> {
+  const list = new Map<string, string>();
+  try {
+    const cards = await fetchYgoCards(
+      new URLSearchParams({ banlist: "tcg" }),
+      86400,
+    );
+    for (const c of cards) {
+      const tag = c.banlist_info?.ban_tcg;
+      if (tag) list.set(String(c.id), tag);
+    }
+  } catch {
+    // The deck still opens.
+  }
+  return list;
 }
 
 export function ygoImage(c: YgoCard): string | null {

@@ -9,6 +9,7 @@ const headers = {
   Accept: "application/json;q=0.9,*/*;q=0.8",
 };
 
+/** The parts of the API's card that the app reads. `cards.raw` keeps all of it. */
 export interface ScryfallCard {
   id: string;
   name: string;
@@ -20,37 +21,23 @@ export interface ScryfallCard {
   set?: string;
   set_name?: string;
   finishes?: string[]; // ["nonfoil","foil","etched"]
-  full_art?: boolean;
   image_uris?: {
     small?: string;
     normal?: string;
     large?: string;
-    png?: string;
   };
   card_faces?: Array<{
-    name: string;
-    type_line?: string;
-    oracle_text?: string;
-    mana_cost?: string;
-    colors?: string[];
     image_uris?: ScryfallCard["image_uris"];
   }>;
   prices?: {
     usd?: string | null;
     usd_foil?: string | null;
     usd_etched?: string | null;
-    eur?: string | null;
   };
-  purchase_uris?: {
-    tcgplayer?: string;
-    cardmarket?: string;
-  };
-  legalities?: Record<string, string>;
 }
 
 interface ScryfallSearchResponse {
   data: ScryfallCard[];
-  has_more: boolean;
 }
 
 export interface MtgSearchFilters {

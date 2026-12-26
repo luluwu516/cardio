@@ -5,7 +5,11 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 
-import { parseGameParam, type Game, type SearchHit } from "@/lib/cards/types";
+import {
+  MAX_SEARCH_RESULTS,
+  parseGameParam,
+  type Game,
+} from "@/lib/cards/types";
 import {
   filtersForGame,
   hasAnyFilter,
@@ -16,6 +20,7 @@ import {
 import { MTG_COLOR_CHIPS, toggleColor as toggleColorChip } from "@/lib/cards/mtgColors";
 import { SearchInput } from "@/components/SearchInput";
 import { useOnlineStatus } from "@/lib/useOnlineStatus";
+import { useSearchResults, type SearchRequest } from "@/lib/useSearchResults";
 
 const GAMES: Game[] = ["YGO", "MTG"];
 
@@ -58,7 +63,7 @@ const YGO_TYPES = [
 ];
 const YGO_ATTRIBUTES = ["DARK", "LIGHT", "EARTH", "WATER", "FIRE", "WIND", "DIVINE"];
 // `value` packs both sort field and direction into one select option:
-//   ""        → relevance (no sort)
+//   ""        → no sort
 //   "atk:desc" → sort=atk dir=desc
 const YGO_SORTS: Array<{ value: string; label: string }> = [
   { value: "", label: "Relevance" },
@@ -83,7 +88,8 @@ const MTG_TYPES = [
   "Battle",
 ];
 const MTG_SORTS: Array<{ value: string; label: string }> = [
-  { value: "", label: "Relevance" },
+  // Scryfall has no relevance ranking: without a sort it goes by name.
+  { value: "", label: "Default" },
   { value: "name:asc", label: "Name ↑" },
   { value: "name:desc", label: "Name ↓" },
   { value: "cmc:asc", label: "Mana ↑" },
@@ -107,15 +113,38 @@ function keyOf(hit: { game: Game; external_id: string }): string {
   return `${hit.game}:${hit.external_id}`;
 }
 
+/** What the results on the page belong to. */
+interface Committed {
+  game: Game;
+  query: string;
+  filters: SearchFilters;
+  /** The address that repeats this search. */
+  pageUrl: string;
+  /** Null when there is nothing to search for. */
+  request: SearchRequest | null;
+}
+
+// Makes a new request object each time, so the same words can search again.
+function commit(game: Game, query: string, filters: SearchFilters): Committed {
+  const text = query.trim();
+  const own = filtersForGame(filters, game);
+  const params = new URLSearchParams();
+  if (text) params.set("q", text);
+  writeFiltersToParams(params, own);
+  const request =
+    text.length >= 2 || hasAnyFilter(own)
+      ? { url: `/api/search/${game}?${params}` }
+      : null;
+  if (game !== "YGO") params.set("game", game);
+  const search = params.toString();
+  const pageUrl = search ? `/search?${search}` : "/search";
+  return { game, query, filters, pageUrl, request };
+}
 
 function SearchInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const online = useOnlineStatus();
-
-  const [game, setGame] = useState<Game>(() =>
-    parseGameParam(searchParams.get("game")),
-  );
 
   // The form state ("draft") and the search state ("committed") are kept
   // separate. Typing/toggling only updates the draft; results don't move
@@ -125,86 +154,41 @@ function SearchInner() {
   const [filters, setFilters] = useState<SearchFilters>(() =>
     readFiltersFromParams(searchParams),
   );
-  const [committedQuery, setCommittedQuery] = useState(
-    () => searchParams.get("q") ?? "",
-  );
-  const [committedFilters, setCommittedFilters] = useState<SearchFilters>(() =>
-    readFiltersFromParams(searchParams),
+  const [committed, setCommitted] = useState(() =>
+    commit(
+      parseGameParam(searchParams.get("game")),
+      searchParams.get("q") ?? "",
+      readFiltersFromParams(searchParams),
+    ),
   );
   const [showAdvanced, setShowAdvanced] = useState(() => {
     const f = readFiltersFromParams(searchParams);
     return hasAnyFilter(f);
   });
 
-  const [results, setResults] = useState<SearchHit[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const committedTrimmed = committedQuery.trim();
-  const committedGameFilters = filtersForGame(committedFilters, game);
-  const isValidQuery = committedTrimmed.length >= 2;
-  const hasFiltersCommitted = hasAnyFilter(committedGameFilters);
+  const { game, pageUrl, request } = committed;
+  const { loading, hits, error, noMatches } = useSearchResults(request);
+  // While the first search after switching games loads, `hits` is still the
+  // other game's.
+  const display = hits[0]?.game === game ? hits : [];
+  const committedTrimmed = committed.query.trim();
+  const hasFiltersCommitted = hasAnyFilter(
+    filtersForGame(committed.filters, game),
+  );
   const hasFiltersDraft = hasAnyFilter(filtersForGame(filters, game));
-  const shouldSearch = isValidQuery || hasFiltersCommitted;
-  const display = shouldSearch ? results : [];
 
   // Mirror committed state → URL. No debounce: commits are user-driven, so
   // each commit should produce exactly one URL entry.
   useEffect(() => {
-    const params = new URLSearchParams();
-    if (game !== "YGO") params.set("game", game);
-    if (committedTrimmed) params.set("q", committedTrimmed);
-    writeFiltersToParams(params, committedGameFilters);
-    const target = params.toString() ? `/search?${params}` : "/search";
-    router.replace(target, { scroll: false });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [game, committedTrimmed, router, JSON.stringify(committedGameFilters)]);
-
-  useEffect(() => {
-    if (!shouldSearch) return;
-    const ctrl = new AbortController();
-    (async () => {
-      setLoading(true);
-      setError(null);
-      try {
-        const params = new URLSearchParams();
-        if (committedTrimmed) params.set("q", committedTrimmed);
-        writeFiltersToParams(params, committedGameFilters);
-        const res = await fetch(`/api/search/${game}?${params}`, {
-          signal: ctrl.signal,
-        });
-        const data = (await res.json()) as
-          | { results: SearchHit[] }
-          | { error: string };
-        if ("error" in data) {
-          setError(data.error);
-          setResults([]);
-        } else {
-          setResults(data.results);
-        }
-      } catch (e) {
-        if ((e as Error).name !== "AbortError") {
-          setError((e as Error).message);
-        }
-      } finally {
-        setLoading(false);
-      }
-    })();
-    return () => {
-      ctrl.abort();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [committedTrimmed, game, shouldSearch, JSON.stringify(committedGameFilters)]);
+    router.replace(pageUrl, { scroll: false });
+  }, [pageUrl, router]);
 
   function handleGameChange(g: Game) {
     if (g === game) return;
-    setGame(g);
     // Filters between games are mostly disjoint; clear to avoid sending
     // YGO-only fields to Scryfall and vice-versa.
     setFilters({});
-    setCommittedFilters({});
-    setResults([]);
-    setError(null);
+    setCommitted((prev) => commit(g, prev.query, {}));
   }
 
   function setField(key: keyof SearchFilters, value: string | undefined) {
@@ -234,7 +218,7 @@ function SearchInner() {
       return next;
     };
     setFilters(mutate);
-    setCommittedFilters(mutate);
+    setCommitted((prev) => commit(prev.game, prev.query, mutate(prev.filters)));
   }
 
   function toggleColor(c: string) {
@@ -249,8 +233,10 @@ function SearchInner() {
 
   function submitAll() {
     if (!online) return; // search needs the card APIs
-    setCommittedQuery(query);
-    setCommittedFilters(filters);
+    const next = commit(game, query, filters);
+    // Holding Enter repeats the key; don't restart the same search each time.
+    if (loading && next.request?.url === request?.url) return;
+    setCommitted(next);
   }
 
   function resetFilters() {
@@ -261,7 +247,7 @@ function SearchInner() {
     if (filters.sort) keep.sort = filters.sort;
     if (filters.dir) keep.dir = filters.dir;
     setFilters(keep);
-    setCommittedFilters(keep);
+    setCommitted((prev) => commit(prev.game, prev.query, keep));
   }
 
   return (
@@ -273,8 +259,9 @@ function SearchInner() {
           <button
             key={g}
             onClick={() => handleGameChange(g)}
+            disabled={!online}
             className={
-              "rounded px-3 py-1 text-sm font-medium transition-colors " +
+              "rounded px-3 py-1 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 " +
               (game === g
                 ? "bg-zinc-900 text-white dark:bg-white dark:text-black"
                 : "text-zinc-700 dark:text-zinc-300")
@@ -329,7 +316,8 @@ function SearchInner() {
           <select
             value={packSort(filters)}
             onChange={(e) => applySortValue(e.target.value)}
-            className="rounded-md border border-zinc-300 bg-white px-2 py-1 text-xs outline-none focus:border-zinc-500 dark:border-zinc-700 dark:bg-zinc-900"
+            disabled={!online}
+            className="rounded-md border border-zinc-300 bg-white px-2 py-1 text-xs outline-none focus:border-zinc-500 disabled:cursor-not-allowed disabled:opacity-40 dark:border-zinc-700 dark:bg-zinc-900"
           >
             {(game === "YGO" ? YGO_SORTS : MTG_SORTS).map((opt) => (
               <option key={opt.value} value={opt.value}>
@@ -357,7 +345,7 @@ function SearchInner() {
           <div className="mt-3 flex items-center justify-end gap-2 border-t border-zinc-200 pt-3 dark:border-zinc-800">
             <button
               onClick={resetFilters}
-              disabled={!hasFiltersDraft && !hasFiltersCommitted}
+              disabled={!online || (!hasFiltersDraft && !hasFiltersCommitted)}
               className="rounded-md border border-zinc-300 px-3 py-1.5 text-xs font-medium hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-zinc-700 dark:hover:bg-zinc-800"
             >
               Reset
@@ -374,14 +362,17 @@ function SearchInner() {
       ) : null}
 
       {error ? (
-        <p className="mb-3 rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-700 dark:text-red-300">
+        <p
+          role="alert"
+          className="mb-3 rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-700 dark:text-red-300"
+        >
           {error}
         </p>
       ) : null}
 
       {loading ? (
         <p className="text-sm text-zinc-500">Searching…</p>
-      ) : shouldSearch && display.length === 0 ? (
+      ) : noMatches ? (
         <div className="text-sm text-zinc-500">
           <p className="font-medium text-zinc-700 dark:text-zinc-300">
             {committedTrimmed ? `No results for “${committedTrimmed}”.` : "No results."}
@@ -391,6 +382,11 @@ function SearchInner() {
             {game === "YGO" ? "MTG" : "YGO"} tab.
           </p>
         </div>
+      ) : hits.length >= MAX_SEARCH_RESULTS ? (
+        <p className="mb-3 text-sm text-zinc-500">
+          Showing the first {MAX_SEARCH_RESULTS}. Add more of the name or a
+          filter to narrow it down.
+        </p>
       ) : null}
 
       <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">

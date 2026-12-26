@@ -31,6 +31,8 @@ export interface ScryfallCard {
     name: string;
     type_line?: string;
     oracle_text?: string;
+    mana_cost?: string;
+    colors?: string[];
     image_uris?: ScryfallCard["image_uris"];
   }>;
   prices?: {

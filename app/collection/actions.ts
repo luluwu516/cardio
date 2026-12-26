@@ -7,7 +7,7 @@ import { createClient } from "@/lib/supabase/server";
 import { defineAction, fail, type ActionResult } from "@/lib/actionResult";
 import {
   buildBackup,
-  hasCardData,
+  cardFromRow,
   readDeckRow,
   type BackupDeck,
   type BackupDeckCard,
@@ -16,13 +16,6 @@ import {
   type ImportResult,
   type ImportRow,
 } from "@/lib/backup";
-import {
-  pickMtgColors,
-  pickSetName,
-  pickYgoLevel,
-  pickYgoRace,
-} from "@/lib/cards/rawFields";
-import type { Game } from "@/lib/cards/types";
 import {
   isValidChange,
   outcomeWithoutWrite,
@@ -133,49 +126,14 @@ export const importCollectionBackup = defineAction(async (
   //    restore a quantity, but only for a card that already exists. Includes
   //    deck rows that get skipped below: a later row can rely on their `raw`.
   const externalIds = new Set<string>();
-  const cardByKey = new Map<
-    string,
-    {
-      game: Game;
-      external_id: string;
-      name: string;
-      type: string | null;
-      frame_type: string | null;
-      description: string | null;
-      image_url: string | null;
-      mana_cost: string | null;
-      attribute: string | null;
-      set_name: string | null;
-      race: string | null;
-      level: number | null;
-      colors: string[] | null;
-      raw: unknown;
-    }
-  >();
+  const cardByKey = new Map<string, NonNullable<ReturnType<typeof cardFromRow>>>();
   for (const r of rows) {
     if ((r.game !== "YGO" && r.game !== "MTG") || !r.external_id) continue;
     externalIds.add(r.external_id);
     const key = `${r.game}:${r.external_id}`;
-    if (cardByKey.has(key) || !hasCardData(r)) continue;
-    const raw = r.raw;
-    cardByKey.set(key, {
-      game: r.game,
-      external_id: r.external_id,
-      name: r.name,
-      type: r.type,
-      frame_type: r.frame_type,
-      description: r.description,
-      image_url: r.image_url,
-      mana_cost: r.mana_cost,
-      attribute: r.attribute,
-      // Derive the same columns the insert path fills (schema.sql keeps them
-      // in sync via its backfill) so imported cards sort/filter correctly.
-      set_name: pickSetName(r.game, raw),
-      race: r.game === "YGO" ? pickYgoRace(raw) : null,
-      level: r.game === "YGO" ? pickYgoLevel(raw) : null,
-      colors: r.game === "MTG" ? pickMtgColors(raw) : null,
-      raw,
-    });
+    if (cardByKey.has(key)) continue;
+    const card = cardFromRow(r);
+    if (card) cardByKey.set(key, card);
   }
 
   const idByKey = new Map<string, string>();

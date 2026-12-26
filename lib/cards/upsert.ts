@@ -9,7 +9,7 @@ import {
 } from "./scryfall";
 import { getYgoById, ygoImage, type YgoCard } from "./ygoprodeck";
 import {
-  pickMtgColors,
+  pickMtgFields,
   pickSetName,
   pickYgoLevel,
   pickYgoRace,
@@ -42,16 +42,13 @@ export function mtgRow(c: ScryfallCard): CardRow {
     game: "MTG",
     external_id: c.id,
     name: c.name,
-    type: c.type_line ?? null,
     frame_type: c.frame ?? null,
-    description: c.oracle_text ?? null,
     image_url: scryfallImage(c),
-    mana_cost: c.mana_cost ?? null,
     attribute: null,
     set_name: pickSetName("MTG", c),
     race: null,
     level: null,
-    colors: pickMtgColors(c),
+    ...pickMtgFields(c), // type, mana_cost, description, colors
     raw: c,
   };
 }

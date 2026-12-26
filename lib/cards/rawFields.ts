@@ -47,11 +47,38 @@ export function pickYgoLevel(raw: unknown): number | null {
   return typeof r.level === "number" ? r.level : null;
 }
 
-export function pickMtgColors(raw: unknown): string[] {
-  if (!raw || typeof raw !== "object") return [];
-  const r = raw as Record<string, unknown>;
-  if (!Array.isArray(r.colors)) return [];
-  return r.colors.filter((c): c is string => typeof c === "string");
+const WUBRG = ["W", "U", "B", "R", "G"];
+
+/** The MTG columns that Scryfall keeps in `card_faces` for cards with two faces
+ *  or halves (transform, modal_dfc, split, adventure, reversible_card, …). Which
+ *  fields move there depends on the layout, so each is looked up on its own: the
+ *  card's own value if it has one, otherwise the faces' values together.
+ *  The backfill in schema.sql follows the same rules; change both together. */
+export function pickMtgFields(raw: unknown): {
+  type: string | null;
+  mana_cost: string | null;
+  description: string | null;
+  colors: string[];
+} {
+  const r = (raw ?? {}) as Record<string, unknown>;
+  const faces = (Array.isArray(r.card_faces) ? r.card_faces : []) as Array<
+    Record<string, unknown> | null
+  >;
+  const text = (field: string, separator: string): string | null => {
+    const own = r[field];
+    if (typeof own === "string") return own;
+    const parts = faces.map((f) => f?.[field]).filter((v) => v && typeof v === "string");
+    return parts.join(separator) || null;
+  };
+  const colorsOf = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+  return {
+    type: text("type_line", " // "),
+    mana_cost: text("mana_cost", " // "),
+    description: text("oracle_text", "\n//\n"),
+    colors: Array.isArray(r.colors)
+      ? r.colors.filter((c): c is string => typeof c === "string")
+      : WUBRG.filter((c) => faces.some((f) => colorsOf(f?.colors).includes(c))),
+  };
 }
 
 // Reduce an MTG type_line (e.g. "Legendary Creature — Human Wizard",
@@ -59,7 +86,7 @@ export function pickMtgColors(raw: unknown): string[] {
 // primary type so a dropdown can group all creatures together regardless
 // of supertype or subtype. Iteration order matters: Creature wins over
 // Artifact for "Artifact Creature" because users mentally file those as
-// creatures first.
+// creatures first. Only the front face counts: "Sorcery // Land" is a sorcery.
 const MTG_PRIMARY_TYPES = [
   "Creature",
   "Land",
@@ -74,7 +101,7 @@ const MTG_PRIMARY_TYPES = [
 
 export function mtgPrimaryType(typeLine: string | null): string | null {
   if (!typeLine) return null;
-  const before = typeLine.split(" — ")[0] ?? typeLine;
+  const before = typeLine.split(/ — | \/\/ /)[0];
   for (const t of MTG_PRIMARY_TYPES) {
     if (before.includes(t)) return t;
   }

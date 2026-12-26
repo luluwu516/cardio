@@ -1,3 +1,5 @@
+import { compareText } from "../compareText";
+
 const BASE = "https://db.ygoprodeck.com/api/v7";
 
 // Abort upstream calls that hang so a slow YGOPRODeck can't stall a request
@@ -56,8 +58,6 @@ export interface YgoSearchFilters {
 const isAtMost = (value: number | null | undefined, max: number) =>
   value != null && value >= 0 && value <= max;
 
-const byName = new Intl.Collator("en").compare;
-
 /** The number to sort by, or null when the card has none: Spells and Traps, "?"
  *  (sent as -1), and Link monsters, whose level is sent as 0. */
 function sortValue(c: YgoCard, field: "atk" | "def" | "level"): number | null {
@@ -76,7 +76,7 @@ function sortYgo(
 ): YgoCard[] {
   const sign = dir === "desc" ? -1 : 1;
   if (field === "name") {
-    return [...cards].sort((a, b) => sign * byName(a.name, b.name));
+    return [...cards].sort((a, b) => sign * compareText(a.name, b.name));
   }
   if (field !== "atk" && field !== "def" && field !== "level") return cards;
   return [...cards].sort((a, b) => {
@@ -87,7 +87,7 @@ function sortYgo(
       if (y === null) return -1;
       return sign * (x - y);
     }
-    return byName(a.name, b.name);
+    return compareText(a.name, b.name);
   });
 }
 

@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 
+import { compareText } from "@/lib/compareText";
 import { loadFailed } from "@/lib/dbError";
 import { renderTime } from "@/lib/renderTime";
 import { createClient } from "@/lib/supabase/server";
@@ -199,12 +200,12 @@ export default async function DeckEditorPage({
   const mainCards: DeckCardDisplay[] = deckCards
     .filter((dc) => dc.board === "main")
     .map(toDisplay)
-    .sort((a, b) => a.name.localeCompare(b.name));
+    .sort((a, b) => compareText(a.name, b.name));
 
   const extraCards: DeckCardDisplay[] = deckCards
     .filter((dc) => dc.board === "extra")
     .map(toDisplay)
-    .sort((a, b) => a.name.localeCompare(b.name));
+    .sort((a, b) => compareText(a.name, b.name));
 
   // For a normal deck, offer to push its buylist into an existing wishlist of
   // the same game. (Wishlists themselves don't show that action.)

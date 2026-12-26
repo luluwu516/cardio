@@ -1,6 +1,6 @@
 "use client";
 
-import { MTG_COLOR_CHIPS, toggleColor } from "@/lib/cards/mtgColors";
+import { ColorChips } from "@/components/ColorChips";
 
 import type { AdvancedOptions, CollectionState, Patch } from "./types";
 
@@ -38,10 +38,6 @@ export function AdvancedPanel({
   } = state;
   const { typeOptions, variantOptions, attributeOptions, raceOptions, levelOptions } =
     options;
-
-  function toggleColorChip(c: string) {
-    patch({ colorsFilter: toggleColor(colorsFilter, c) });
-  }
 
   return (
     <section className="rounded-lg border border-zinc-300 bg-white p-3 shadow-sm dark:border-zinc-700 dark:bg-zinc-900">
@@ -157,34 +153,10 @@ export function AdvancedPanel({
           <span className="mb-1 block text-xs font-medium text-zinc-700 dark:text-zinc-300">
             Colors
           </span>
-          <div className="flex gap-1">
-            {MTG_COLOR_CHIPS.map((c) => {
-              const active = colorsFilter.includes(c);
-              return (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() => toggleColorChip(c)}
-                  aria-pressed={active}
-                  aria-label={`Toggle ${c}`}
-                  className={
-                    "flex h-9 flex-1 items-center justify-center rounded-md border transition-colors " +
-                    (active
-                      ? "border-zinc-900 bg-zinc-200 ring-2 ring-zinc-900 ring-offset-1 dark:border-white dark:bg-zinc-700 dark:ring-white"
-                      : "border-zinc-300 bg-white hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:hover:bg-zinc-800")
-                  }
-                >
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={`https://svgs.scryfall.io/card-symbols/${c}.svg`}
-                    alt={c}
-                    width={22}
-                    height={22}
-                  />
-                </button>
-              );
-            })}
-          </div>
+          <ColorChips
+            value={colorsFilter}
+            onChange={(colors) => patch({ colorsFilter: colors })}
+          />
         </div>
       )}
 

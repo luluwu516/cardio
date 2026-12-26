@@ -17,7 +17,7 @@ import {
   writeFiltersToParams,
   type SearchFilters,
 } from "@/lib/cards/filters";
-import { MTG_COLOR_CHIPS, toggleColor as toggleColorChip } from "@/lib/cards/mtgColors";
+import { ColorChips } from "@/components/ColorChips";
 import { SearchInput } from "@/components/SearchInput";
 import { useOnlineStatus } from "@/lib/useOnlineStatus";
 import { useSearchResults, type SearchRequest } from "@/lib/useSearchResults";
@@ -225,16 +225,6 @@ function SearchInner() {
     setCommitted((prev) => commit(prev.game, prev.query, mutate(prev.filters)));
   }
 
-  function toggleColor(c: string) {
-    setFilters((prev) => {
-      const nextStr = toggleColorChip(prev.colors ?? "", c);
-      const next = { ...prev };
-      if (nextStr) next.colors = nextStr;
-      else delete next.colors;
-      return next;
-    });
-  }
-
   function submitAll() {
     if (!online) return; // search needs the card APIs
     const next = commit(game, query, filters);
@@ -345,7 +335,6 @@ function SearchInner() {
             <MtgFilterPanel
               filters={filters}
               onField={setField}
-              onToggleColor={toggleColor}
             />
           )}
           <div className="mt-3 flex items-center justify-end gap-2 border-t border-zinc-200 pt-3 dark:border-zinc-800">
@@ -611,13 +600,10 @@ function YgoFilterPanel({
 function MtgFilterPanel({
   filters,
   onField,
-  onToggleColor,
 }: {
   filters: SearchFilters;
   onField: (k: keyof SearchFilters, v: string | undefined) => void;
-  onToggleColor: (color: string) => void;
 }) {
-  const colors = filters.colors ?? "";
   return (
     <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
       <FilterField label="Type">
@@ -654,34 +640,10 @@ function MtgFilterPanel({
       </FilterField>
       <div className="col-span-2 sm:col-span-4">
         <FilterField label="Colors">
-          <div className="flex gap-1">
-            {MTG_COLOR_CHIPS.map((c) => {
-              const active = colors.includes(c);
-              return (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() => onToggleColor(c)}
-                  aria-pressed={active}
-                  aria-label={`Toggle ${c}`}
-                  className={
-                    "flex h-9 flex-1 items-center justify-center rounded-md border transition-colors " +
-                    (active
-                      ? "border-zinc-900 bg-zinc-200 ring-2 ring-zinc-900 ring-offset-1 dark:border-white dark:bg-zinc-700 dark:ring-white"
-                      : "border-zinc-300 bg-white hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:hover:bg-zinc-800")
-                  }
-                >
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={`https://svgs.scryfall.io/card-symbols/${c}.svg`}
-                    alt={c}
-                    width={22}
-                    height={22}
-                  />
-                </button>
-              );
-            })}
-          </div>
+          <ColorChips
+            value={filters.colors ?? ""}
+            onChange={(colors) => onField("colors", colors)}
+          />
         </FilterField>
       </div>
       <FilterField label="Mana value ≥">

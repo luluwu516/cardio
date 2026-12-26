@@ -17,6 +17,8 @@ const OTHER = "__other__";
 interface Props {
   game: Game;
   externalId: string;
+  /** The card's name. */
+  name: string;
   variants: string[];
   /** Owned quantity keyed by variant name. */
   ownedByVariant: Record<string, number>;
@@ -30,6 +32,7 @@ interface Props {
 export function VariantPicker({
   game,
   externalId,
+  name,
   variants,
   ownedByVariant,
   autoOpen,
@@ -101,6 +104,7 @@ export function VariantPicker({
         <ul className="mt-3 space-y-2 border-t border-zinc-200 pt-3 dark:border-zinc-800">
           {allVariants.map((variant) => {
             const { quantity, dirty, saving, error } = edits.view(variant);
+            const label = `${name} (${variant})`;
             return (
               <li
                 key={variant}
@@ -109,7 +113,7 @@ export function VariantPicker({
                 <span className="truncate text-sm font-medium">{variant}</span>
                 <div className="flex items-center gap-1">
                   <button
-                    onClick={() => edits.adjust(variant, variant, -1)}
+                    onClick={() => edits.adjust(variant, label, -1)}
                     disabled={saving || quantity === 0}
                     aria-label="Decrease"
                     className="h-8 w-8 rounded-md border border-zinc-300 text-sm hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-zinc-700 dark:hover:bg-zinc-800"
@@ -127,7 +131,7 @@ export function VariantPicker({
                     {quantity}
                   </span>
                   <button
-                    onClick={() => edits.adjust(variant, variant, +1)}
+                    onClick={() => edits.adjust(variant, label, +1)}
                     disabled={saving}
                     aria-label="Increase"
                     className="h-8 w-8 rounded-md border border-zinc-300 text-sm hover:bg-zinc-100 disabled:opacity-60 dark:border-zinc-700 dark:hover:bg-zinc-800"

@@ -1,9 +1,11 @@
 import { notFound } from "next/navigation";
 
+import { loadFailed } from "@/lib/dbError";
 import { renderTime } from "@/lib/renderTime";
 import { createClient } from "@/lib/supabase/server";
 import { BackButton } from "@/components/BackButton";
 import { LoadError } from "@/components/LoadError";
+import { PageContent } from "@/components/PageContent";
 import { SavedCopyNotice } from "@/components/SavedCopyNotice";
 import { getScryfallByIds } from "@/lib/cards/scryfall";
 import { getYgoByIds } from "@/lib/cards/ygoprodeck";
@@ -116,14 +118,14 @@ function estPrice(game: Game, raw: unknown): number | null {
 
 // A failed read must not look like a missing or empty deck, or like owning none
 // of its cards.
-function DeckLoadError({ message }: { message: string }) {
+function DeckLoadError({ error }: { error: { message: string } }) {
   return (
-    <main className="mx-auto w-full max-w-3xl px-4 pb-24 pt-6">
+    <PageContent failed className="mx-auto w-full max-w-3xl px-4 pb-24 pt-6">
       <div className="mb-4">
         <BackButton fallback="/decks" />
       </div>
-      <LoadError>{message}</LoadError>
-    </main>
+      <LoadError>{loadFailed("this deck", error)}</LoadError>
+    </PageContent>
   );
 }
 
@@ -143,7 +145,7 @@ export default async function DeckEditorPage({
     .maybeSingle();
   // 22P02: the id in the URL isn't a UUID, so no such deck can exist.
   if (deckError && deckError.code !== "22P02") {
-    return <DeckLoadError message={deckError.message} />;
+    return <DeckLoadError error={deckError} />;
   }
   if (!deckRow) notFound();
   const deck = deckRow as Deck;
@@ -164,7 +166,7 @@ export default async function DeckEditorPage({
       "quantity, board, note, card:cards!inner(id, external_id, name, type, image_url, game, set_name, raw, user_cards(quantity))",
     )
     .eq("deck_id", deck.id);
-  if (cardsError) return <DeckLoadError message={cardsError.message} />;
+  if (cardsError) return <DeckLoadError error={cardsError} />;
   const deckCards = (rawDeckCards ?? []) as unknown as JoinedDeckCard[];
 
   // Round-trip 3: refetch live card payloads for the rows that will land on
@@ -244,12 +246,12 @@ export default async function DeckEditorPage({
       .eq("is_wishlist", true)
       .eq("game", deck.game)
       .order("updated_at", { ascending: false });
-    wishlistsError = wlError?.message ?? null;
+    if (wlError) wishlistsError = loadFailed("your wishlists", wlError);
     wishlists = (wl ?? []) as Array<{ id: string; name: string }>;
   }
 
   return (
-    <main className="mx-auto w-full max-w-3xl px-4 pb-24 pt-6">
+    <PageContent className="mx-auto w-full max-w-3xl px-4 pb-24 pt-6">
       <SavedCopyNotice renderedAt={renderTime()} />
       <div className="mb-4">
         <BackButton fallback="/decks" />
@@ -277,7 +279,7 @@ export default async function DeckEditorPage({
       </div>
 
       {wishlistsError !== null ? (
-        <LoadError>Couldn&apos;t load your wishlists: {wishlistsError}</LoadError>
+        <LoadError>{wishlistsError}</LoadError>
       ) : null}
 
       <DeckEditor
@@ -294,6 +296,6 @@ export default async function DeckEditorPage({
         name={deck.name}
         isWishlist={deck.is_wishlist}
       />
-    </main>
+    </PageContent>
   );
 }

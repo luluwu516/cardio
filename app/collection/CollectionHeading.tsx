@@ -12,7 +12,12 @@ import {
   rowsFromCsv,
   skippedText,
 } from "@/lib/backup";
-import { ALL_DECKS, savedCopiesChanged } from "@/lib/savedCopies";
+import { setOutdated } from "@/lib/pageRefresh";
+import {
+  ALL_DECKS,
+  downloadLatest,
+  savedCopiesChanged,
+} from "@/lib/savedCopies";
 import { useOnlineStatus } from "@/lib/useOnlineStatus";
 import { importCollectionBackup } from "./actions";
 
@@ -78,14 +83,18 @@ export function CollectionHeading() {
       setError(
         rowsInFile === 0
           ? reason
-          : `imported ${total.entries + total.deckCards} of ${rowsInFile} rows before it stopped. You can import the same file again to finish. Reason: ${reason}`,
+          // "At least": the reply about the last rows may be what was lost.
+          : `imported at least ${total.entries + total.deckCards} of ${rowsInFile} rows before it stopped. You can import the same file again to finish. Reason: ${reason}`,
       );
     } finally {
       setBusy(false);
       // Also after a failure: the batches before it are already saved.
       if (rowsInFile > 0) {
-        savedCopiesChanged(["/collection", "/decks"], ALL_DECKS);
-        router.refresh();
+        savedCopiesChanged(["/decks"], ALL_DECKS);
+        // A refresh that fails reloads the whole page, and with it this message and
+        // the user's unconfirmed quantities. So first make sure it can work.
+        if (await downloadLatest("/collection")) router.refresh();
+        else setOutdated("/collection");
       }
     }
   }

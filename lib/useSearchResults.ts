@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 
+import { UNREACHABLE_MESSAGE } from "@/lib/actionResult";
 import type { SearchHit } from "@/lib/cards/types";
 
 /** One press of Search. Make a new object each time, so that the same words
@@ -39,8 +40,9 @@ export function useSearchResults(request: SearchRequest | null) {
           | { error: string };
         if ("error" in data) finish([], data.error);
         else finish(data.results, null);
-      } catch (e) {
-        finish([], (e as Error).message);
+      } catch {
+        // No connection, or a reply that isn't ours.
+        finish([], UNREACHABLE_MESSAGE);
       }
     })();
     return () => ctrl.abort();

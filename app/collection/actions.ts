@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 
 import { createClient } from "@/lib/supabase/server";
 import { defineAction, fail, type ActionResult } from "@/lib/actionResult";
+import { loadFailed, saveFailed } from "@/lib/dbError";
 import {
   buildBackup,
   cardFromRow,
@@ -50,7 +51,7 @@ async function readAll<T>(
   const rows: T[] = [];
   for (;;) {
     const { data, error } = await page(rows.at(-1));
-    if (error) return fail(error.message);
+    if (error) return fail(loadFailed("everything for the backup", error));
     const chunk = (data ?? []) as T[];
     for (const row of chunk) rows.push(row);
     if (chunk.length < FETCH_CHUNK) return { ok: true, data: rows };
@@ -149,7 +150,7 @@ export const importCollectionBackup = defineAction(async (
         onConflict: "game,external_id",
         ignoreDuplicates: true,
       });
-    if (upsertError) return fail(upsertError.message);
+    if (upsertError) return fail(saveFailed(upsertError));
   }
 
   if (externalIds.size > 0) {
@@ -161,7 +162,7 @@ export const importCollectionBackup = defineAction(async (
       .from("cards")
       .select("id, game, external_id")
       .in("external_id", [...externalIds]);
-    if (error) return fail(error.message);
+    if (error) return fail(loadFailed("the cards in this backup", error));
     for (const c of (data ?? []) as Array<{
       id: string;
       game: string;
@@ -222,7 +223,7 @@ export const importCollectionBackup = defineAction(async (
         // sent as null, which the database refuses, failing the whole batch.
         defaultToNull: false,
       });
-    if (error) return fail(error.message);
+    if (error) return fail(saveFailed(error));
   }
 
   // 3. Restore decks and wishlists.
@@ -286,7 +287,7 @@ async function restoreDecks(
         [...deckById.values()].map((d) => ({ ...d, user_id: userId })),
         { onConflict: "id", ignoreDuplicates: true },
       );
-    if (upsertError) return fail(upsertError.message);
+    if (upsertError) return fail(saveFailed(upsertError));
 
     // An id another user has was ignored above too, and RLS hides that deck
     // here. Its rows must not be sent: RLS would refuse the whole batch.
@@ -295,7 +296,7 @@ async function restoreDecks(
       .select("id, game")
       .eq("user_id", userId)
       .in("id", [...deckById.keys()]);
-    if (error) return fail(error.message);
+    if (error) return fail(loadFailed("the decks in this backup", error));
     for (const d of data) gameByDeck.set(d.id, d.game);
   }
 
@@ -330,7 +331,7 @@ async function restoreDecks(
     const { error } = await supabase
       .from("deck_cards")
       .upsert([...cardByKey.values()], { onConflict: "deck_id,card_id,board" });
-    if (error) return fail(error.message);
+    if (error) return fail(saveFailed(error));
   }
 
   return {
@@ -364,7 +365,7 @@ export const changeQuantity = defineAction(async (
     .eq("user_id", user.id)
     .eq("quantity", expected)
     .select("id");
-  if (error) return fail(error.message);
+  if (error) return fail(saveFailed(error));
 
   let outcome: QuantityOutcome = { saved: true, quantity: target };
   if (written.length === 0) {
@@ -374,7 +375,7 @@ export const changeQuantity = defineAction(async (
       .eq("id", id)
       .eq("user_id", user.id)
       .maybeSingle();
-    if (readError) return fail(readError.message);
+    if (readError) return fail(loadFailed("the latest quantity", readError));
     outcome = outcomeWithoutWrite(target, row?.quantity);
   }
 

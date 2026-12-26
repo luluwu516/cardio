@@ -1,9 +1,11 @@
 import { Suspense } from "react";
 
+import { loadFailed } from "@/lib/dbError";
 import { renderTime } from "@/lib/renderTime";
 import { createClient } from "@/lib/supabase/server";
 import { applyAlias } from "@/lib/cards/aliases";
 import { LoadError } from "@/components/LoadError";
+import { PageContent } from "@/components/PageContent";
 import { SavedCopyNotice } from "@/components/SavedCopyNotice";
 import { CollectionHeading } from "./CollectionHeading";
 import { CollectionList } from "./CollectionList";
@@ -103,19 +105,19 @@ export default async function CollectionPage() {
     });
 
   return (
-    <main className="mx-auto w-full max-w-3xl px-4 pb-24 pt-6">
+    <PageContent failed={!!error} className="mx-auto w-full max-w-3xl px-4 pb-24 pt-6">
       <SavedCopyNotice renderedAt={renderTime()} />
       <div className="mb-4">
         <CollectionHeading />
       </div>
 
       {error ? (
-        <LoadError>{error.message}</LoadError>
+        <LoadError>{loadFailed("your collection", error)}</LoadError>
       ) : (
         <Suspense fallback={null}>
           <CollectionList rows={rows} />
         </Suspense>
       )}
-    </main>
+    </PageContent>
   );
 }

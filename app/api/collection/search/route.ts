@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { loadFailed } from "@/lib/dbError";
 import { straightQuotes } from "@/lib/straightQuotes";
 import { createClient } from "@/lib/supabase/server";
 import { applyAlias, aliasesMatching } from "@/lib/cards/aliases";
@@ -60,7 +61,10 @@ export async function GET(request: Request) {
     .order("card_id")
     .limit(100);
   if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json(
+      { error: loadFailed("the search results", error) },
+      { status: 500 },
+    );
   }
 
   // Roll up multiple variant rows (e.g. Common + Secret Rare of the same
@@ -98,7 +102,10 @@ export async function GET(request: Request) {
       .eq("card.game", game)
       .in("card.external_id", aliasExts);
     if (aliasError) {
-      return NextResponse.json({ error: aliasError.message }, { status: 500 });
+      return NextResponse.json(
+        { error: loadFailed("the search results", aliasError) },
+        { status: 500 },
+      );
     }
     for (const row of (aliasRows ?? []) as unknown as JoinedRow[]) addRow(row);
   }

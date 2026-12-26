@@ -302,17 +302,22 @@ async function openLink(event, path) {
   // An error makes Next load the page's HTML, and openPage shows the saved copy.
   if (isSlow()) return Response.error();
   const abort = new AbortController();
+  let failedQuery = false;
   try {
     const res = await within(
       (async () => {
         const res = await fetch(req, { signal: abort.signal });
-        if (res.ok) await res.clone().arrayBuffer();
+        const text = res.ok ? await res.clone().text() : "";
+        failedQuery = text.includes(DO_NOT_CACHE);
         return res;
       })(),
       LIMIT,
     );
+    // Only a refresh of the page on the screen lacks Next-Url. That page keeps what it
+    // shows by itself (components/PageContent.tsx).
+    if (failedQuery && req.headers.has("Next-Url")) return Response.error();
     if (res.status !== 503) {
-      if (res.ok && !res.redirected) {
+      if (res.ok && !res.redirected && !failedQuery) {
         event.waitUntil(savePath(path).then(retryFailed));
       }
       return res;
@@ -413,7 +418,12 @@ function startLoad(cache, path, request) {
     })
     .finally(() => inUse.delete(id));
   // Callers may ignore some of these, and a failure is not an error here.
-  const ready = loaded.then(({ res, html }) => (html ? completePage(html) : res));
+  const ready = loaded.then(({ res, html }) => {
+    if (!html) return res;
+    // A query failed. The caller has a saved copy, which says more than the error.
+    if (html.includes(DO_NOT_CACHE)) return new Response(null, { status: 503 });
+    return completePage(html);
+  });
   for (const p of [response, page, ready, stored]) p.catch(() => {});
   return { response, ready, stored };
 }

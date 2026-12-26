@@ -110,10 +110,15 @@ export function DeckEditor({
     () => new Map(mainCards.map((c) => [c.cardId, c.note ?? ""])),
     [mainCards],
   );
-  const notes = useDrafts(storedNotes, async (cardId, note) => {
-    await callAction(setWishlistNote, deckId, cardId, note);
-    savedCopiesChanged(changedPages);
-  });
+  const notes = useDrafts(
+    storedNotes,
+    async (cardId, note) => {
+      await callAction(setWishlistNote, deckId, cardId, note);
+      savedCopiesChanged(changedPages);
+    },
+    (cardId) =>
+      `Note for ${mainCards.find((c) => c.cardId === cardId)?.name ?? "a card"}`,
+  );
   // Removing a focused input doesn't fire its blur, so the browser's Back would
   // lose the note.
   const saveNotes = useRef(notes.saveAll);

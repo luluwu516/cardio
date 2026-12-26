@@ -16,6 +16,7 @@ import {
 } from "./rawFields";
 import type { Game } from "./types";
 import { fail, type ActionResult } from "@/lib/actionResult";
+import { loadFailed } from "@/lib/dbError";
 
 export interface CardRow {
   game: Game;
@@ -85,6 +86,6 @@ export async function fetchCardRow(
     return c ? { ok: true, data: ygoRow(c) } : fail("YGO card not found");
   } catch (e) {
     // The card API failed or timed out.
-    return fail((e as Error).message);
+    return fail(loadFailed("this card's details", e));
   }
 }

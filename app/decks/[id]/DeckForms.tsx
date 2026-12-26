@@ -24,10 +24,14 @@ export function RenameDeckForm({
   isWishlist: boolean;
 }) {
   const stored = useMemo(() => new Map([[id, name]]), [id, name]);
-  const names = useDrafts(stored, async (deckId, text) => {
-    await callAction(renameDeck, deckId, text);
-    savedCopiesChanged([`/decks/${deckId}`, "/decks"]);
-  });
+  const names = useDrafts(
+    stored,
+    async (deckId, text) => {
+      await callAction(renameDeck, deckId, text);
+      savedCopiesChanged([`/decks/${deckId}`, "/decks"]);
+    },
+    () => `New name for "${name}"`,
+  );
   const { text, saving, error } = names.view(id);
 
   return (

@@ -113,9 +113,10 @@ function startWorker() {
 
   const background: Promise<unknown>[] = [];
   const waitUntil = (p: Promise<unknown>) => void background.push(p);
-  function request(path: string, init: object = {}) {
+  function request(path: string, init: object = {}, clientId = "tab 1") {
     let answer: Promise<Response> | undefined;
     listeners.fetch({
+      clientId,
       request: {
         url: ORIGIN + path, method: "GET", mode: "navigate", cache: "default",
         headers: new Headers(), ...init,
@@ -128,11 +129,11 @@ function startWorker() {
   return {
     net, requests, stores,
     open: (path: string, init?: object) => request(path, init)!,
-    tapLink: (path: string, headers: Record<string, string> = {}) =>
-      request(`${path}?_rsc=x`, {
+    tapLink: (path: string, headers: Record<string, string> = {}, tab?: string) =>
+      request(path + (path.includes("?") ? "&" : "?") + "_rsc=x", {
         mode: "cors",
         headers: new Headers({ RSC: "1", ...headers }),
-      }),
+      }, tab),
     tell: (data: unknown, port?: object) =>
       listeners.message({ data, ports: port ? [port] : [], waitUntil }),
     activate: () => listeners.activate({ waitUntil }),
@@ -315,6 +316,68 @@ describe("a page whose query failed", () => {
     expect((await sw.tapLink("/decks", link))!.status).toBe(200);
     await sw.save("/decks", page("old"));
     expect((await sw.tapLink("/decks"))!.status).toBe(200);
+  });
+});
+
+describe("two links tapped quickly on a weak signal", () => {
+  const tap = (path: string, tab?: string) =>
+    sw.tapLink(path, { "Next-Url": "/cards/1" }, tab)!;
+  beforeEach(async () => {
+    await sw.save("/collection", page("collection"));
+    await sw.save("/decks", page("decks"));
+    sw.net.answer = () => never;
+  });
+
+  it("opens the last one, although Next asks for the first", async () => {
+    const first = tap("/collection");
+    await vi.advanceTimersByTimeAsync(1500);
+    void tap("/decks?game=MTG");
+    await vi.advanceTimersByTimeAsync(2100);
+    expect((await first).type).toBe("error");
+    const res = await sw.open("/collection");
+    expect(res.headers.get("Location")).toBe(`${ORIGIN}/decks?game=MTG`);
+  });
+
+  it("also when the first one has no saved copy and is cancelled by WebKit", async () => {
+    void tap("/search");
+    await vi.advanceTimersByTimeAsync(1500);
+    const last = tap("/decks");
+    await vi.advanceTimersByTimeAsync(3600);
+    expect((await last).type).toBe("error");
+    expect(await (await sw.open("/decks")).text()).toContain("decks");
+    const res = await sw.open("/search");
+    expect(res.headers.get("Location")).toBe(`${ORIGIN}/decks`);
+  });
+
+  it("changes nothing for a later visit", async () => {
+    void tap("/collection");
+    void tap("/decks");
+    await vi.advanceTimersByTimeAsync(4600);
+    expect(await (await sw.open("/collection")).text()).toContain("collection");
+  });
+
+  it("keeps tabs apart", async () => {
+    void tap("/collection");
+    void tap("/decks", "tab 2");
+    await vi.advanceTimersByTimeAsync(3600);
+    expect(await (await sw.open("/collection")).text()).toContain("collection");
+  });
+
+  it("opens the first one when it was tapped again", async () => {
+    void tap("/collection");
+    void tap("/decks");
+    void tap("/collection");
+    await vi.advanceTimersByTimeAsync(3600);
+    expect(await (await sw.open("/collection")).text()).toContain("collection");
+  });
+
+  it("isn't confused by a page that refreshes itself after going back", async () => {
+    void tap("/decks");
+    await vi.advanceTimersByTimeAsync(3600);
+    const refresh = sw.tapLink("/collection")!;
+    await vi.advanceTimersByTimeAsync(3600);
+    await refresh;
+    expect(await (await sw.open("/collection")).text()).toContain("collection");
   });
 });
 

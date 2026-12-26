@@ -6,6 +6,7 @@ import { callAction } from "@/lib/actionResult";
 import type { Game } from "@/lib/cards/types";
 import { resolveTypedRarity, YGO_RARITY_ORDER } from "@/lib/cards/variants";
 import { cardPath, savedCopiesChanged } from "@/lib/savedCopies";
+import { useOnlineStatus } from "@/lib/useOnlineStatus";
 import { useQuantityEdits } from "@/lib/useQuantityEdits";
 import { QuantityProblems } from "@/components/QuantityProblems";
 import { applyDelta } from "@/app/search/actions";
@@ -42,6 +43,7 @@ export function VariantPicker({
     [ownedByVariant],
   );
   const edits = useQuantityEdits(quantities);
+  const online = useOnlineStatus();
   const [open, setOpen] = useState<boolean>(autoOpen || quantities.size > 0);
   // Rarities the user added that weren't in the card's API payload. Rendered
   // after `variants`; the +/− / Confirm flow below works on them unchanged.
@@ -86,7 +88,9 @@ export function VariantPicker({
         {!open ? (
           <button
             onClick={() => setOpen(true)}
-            className="rounded-md bg-zinc-900 px-3 py-2 text-sm font-medium text-white hover:bg-zinc-800 dark:bg-white dark:text-black dark:hover:bg-zinc-200"
+            disabled={!online}
+            title={online ? undefined : "Unavailable offline"}
+            className="rounded-md bg-zinc-900 px-3 py-2 text-sm font-medium text-white hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-white dark:text-black dark:hover:bg-zinc-200"
           >
             Add
           </button>
@@ -114,7 +118,7 @@ export function VariantPicker({
                 <div className="flex items-center gap-1">
                   <button
                     onClick={() => edits.adjust(variant, label, -1)}
-                    disabled={saving || quantity === 0}
+                    disabled={saving || quantity === 0 || !online}
                     aria-label="Decrease"
                     className="h-8 w-8 rounded-md border border-zinc-300 text-sm hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-zinc-700 dark:hover:bg-zinc-800"
                   >
@@ -132,9 +136,9 @@ export function VariantPicker({
                   </span>
                   <button
                     onClick={() => edits.adjust(variant, label, +1)}
-                    disabled={saving}
+                    disabled={saving || !online}
                     aria-label="Increase"
-                    className="h-8 w-8 rounded-md border border-zinc-300 text-sm hover:bg-zinc-100 disabled:opacity-60 dark:border-zinc-700 dark:hover:bg-zinc-800"
+                    className="h-8 w-8 rounded-md border border-zinc-300 text-sm hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-zinc-700 dark:hover:bg-zinc-800"
                   >
                     +
                   </button>
@@ -155,14 +159,17 @@ export function VariantPicker({
                         return outcome;
                       })
                     }
-                    disabled={!dirty || saving}
+                    disabled={!dirty || saving || !online}
                     className="ml-1 rounded-md bg-zinc-900 px-3 py-1 text-xs font-medium text-white hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-white dark:text-black dark:hover:bg-zinc-200"
                   >
                     {saving ? "Saving…" : "Confirm"}
                   </button>
                 </div>
                 {error ? (
-                  <p className="col-span-2 text-xs text-red-600 dark:text-red-400">
+                  <p
+                    role="alert"
+                    className="col-span-2 text-xs text-red-600 dark:text-red-400"
+                  >
                     {error}
                   </p>
                 ) : null}
@@ -178,8 +185,9 @@ export function VariantPicker({
                   setAddChoice(e.target.value);
                   setCustomError(null);
                 }}
+                disabled={!online}
                 aria-label="Rarity to add"
-                className="h-8 rounded-md border border-zinc-300 bg-white px-2 text-sm dark:border-zinc-700 dark:bg-zinc-900"
+                className="h-8 rounded-md border border-zinc-300 bg-white px-2 text-sm disabled:cursor-not-allowed disabled:opacity-40 dark:border-zinc-700 dark:bg-zinc-900"
               >
                 <option value="">Add a rarity…</option>
                 {addableRarities.map((r) => (
@@ -197,18 +205,19 @@ export function VariantPicker({
                     setCustomText(e.target.value);
                     setCustomError(null);
                   }}
+                  disabled={!online}
                   placeholder="Rarity name"
                   aria-label="Custom rarity name"
                   aria-invalid={!!customError}
-                  className="h-8 min-w-0 flex-1 rounded-md border border-zinc-300 bg-white px-2 text-sm dark:border-zinc-700 dark:bg-zinc-900"
+                  className="h-8 min-w-0 flex-1 rounded-md border border-zinc-300 bg-white px-2 text-sm disabled:cursor-not-allowed disabled:opacity-40 dark:border-zinc-700 dark:bg-zinc-900"
                 />
               ) : null}
               <button
                 onClick={addVariant}
                 disabled={
-                  addChoice === ""
-                    ? true
-                    : addChoice === OTHER && customText.trim() === ""
+                  !online ||
+                  addChoice === "" ||
+                  (addChoice === OTHER && customText.trim() === "")
                 }
                 className="h-8 rounded-md border border-zinc-300 px-3 text-xs font-medium hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-zinc-700 dark:hover:bg-zinc-800"
               >

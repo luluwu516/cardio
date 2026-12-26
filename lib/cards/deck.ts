@@ -58,6 +58,10 @@ export function boardForCard(
 export const MAY_BE_SAVED_MESSAGE =
   "The cards may already be saved. Check your wishlists before trying again.";
 
+/** Creating a deck or wishlist gave no reply, so it may have worked. */
+export const CREATE_LOST_MESSAGE =
+  "It may already be created. Check your decks and wishlists before trying again.";
+
 /** Deleting a deck or wishlist gave no reply, so it may have worked. */
 export const DELETE_LOST_MESSAGE =
   "It may already be deleted. Check your decks before trying again.";

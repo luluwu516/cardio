@@ -242,15 +242,17 @@ npm run dev     # http://localhost:3000
 - CSV round-trip, `parseCsv` against `csvEscape`, across commas, escaped quotes, newlines and embedded JSON. This one guards backup and restore.
 - The YGO rarity normalizer: junk denylist, casing and spacing, unknown values kept, dedupe, hierarchy order.
 - The alias resolver: official-name mapping and game scoping.
+- Quantity saves and unsaved text: conflicts, lost replies and retries.
+- The service worker, run against fake caches and a fake network.
 
 ```bash
-npm test          # Vitest, 23 unit tests
+npm test          # Vitest
 npm run lint      # ESLint 9
 npx tsc --noEmit  # strict type-check
 npm run build     # production build
 ```
 
-**CI.** A [GitHub Actions workflow](.github/workflows/ci.yml) runs type-check, lint, test and build on every push and pull request to `main`, gating the branch before Vercel ships. I kept the scope at pure-function unit tests and skipped E2E, which a project this size would spend more time maintaining than debugging.
+**CI.** A [GitHub Actions workflow](.github/workflows/ci.yml) runs type-check, lint, test and build on every push and pull request to `main`, gating the branch before Vercel ships. I kept the scope at unit tests and skipped E2E, which a project this size would spend more time maintaining than debugging.
 
 **Conventions.** Strict TypeScript. An RLS-first security model with no `service_role` key. One `schema.sql` as the source of truth, carrying a dated change log. Keyboard focus rings, contrast-checked text and iOS safe-area handling throughout the UI.
 

@@ -55,7 +55,7 @@ export function mtgRow(c: ScryfallCard): CardRow {
   };
 }
 
-export function ygoRow(c: YgoCard): CardRow {
+function ygoRow(c: YgoCard): CardRow {
   return {
     game: "YGO",
     external_id: String(c.id),

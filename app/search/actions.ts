@@ -114,30 +114,3 @@ export const applyDelta = defineAction(async (
   revalidatePath("/cards", "layout");
   return { ok: true, data: outcome };
 });
-
-/** Hard remove: deletes every user_cards row for this card, all variants. */
-export async function removeAllFromCollection(
-  game: Game,
-  externalId: string,
-) {
-  const { supabase, user } = await requireUser();
-
-  const { data: card, error: cardError } = await supabase
-    .from("cards")
-    .select("id")
-    .eq("game", game)
-    .eq("external_id", externalId)
-    .maybeSingle();
-  if (cardError) throw new Error(cardError.message);
-  if (!card) return;
-
-  const { error } = await supabase
-    .from("user_cards")
-    .delete()
-    .eq("user_id", user.id)
-    .eq("card_id", card.id);
-  if (error) throw new Error(error.message);
-
-  revalidatePath("/collection");
-  revalidatePath("/cards", "layout");
-}

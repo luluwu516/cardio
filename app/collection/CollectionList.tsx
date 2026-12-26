@@ -8,6 +8,7 @@ import { mtgPrimaryType } from "@/lib/cards/rawFields";
 import { parseGameParam, type Game } from "@/lib/cards/types";
 import { callAction } from "@/lib/actionResult";
 import { csvEscape, downloadBlob, ymd } from "@/lib/csv";
+import { cardPath, savedCopiesChanged } from "@/lib/savedCopies";
 import { straightQuotes } from "@/lib/straightQuotes";
 import { useQuantityEdits } from "@/lib/useQuantityEdits";
 import { QuantityProblems } from "@/components/QuantityProblems";
@@ -497,9 +498,19 @@ export function CollectionList({ rows }: { rows: CollectionRow[] }) {
                   edits.adjust(row.id, `${row.card?.name} (${row.variant})`, sign)
                 }
                 onConfirm={() =>
-                  edits.confirm(row.id, (change) =>
-                    callAction(changeQuantity, row.id, change),
-                  )
+                  edits.confirm(row.id, async (change) => {
+                    const outcome = await callAction(
+                      changeQuantity,
+                      row.id,
+                      change,
+                    );
+                    const { game, external_id } = row.card!;
+                    savedCopiesChanged(
+                      ["/collection", cardPath(game, external_id)],
+                      external_id,
+                    );
+                    return outcome;
+                  })
                 }
               />
             ))}

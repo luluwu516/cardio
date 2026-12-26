@@ -4,6 +4,7 @@ import "./globals.css";
 
 import { BottomTabBar } from "@/components/BottomTabBar";
 import { OfflineBanner } from "@/components/OfflineBanner";
+import { SaveForOffline } from "@/components/SaveForOffline";
 import { ServiceWorkerRegistrar } from "@/components/ServiceWorkerRegistrar";
 import { TopBar } from "@/components/TopBar";
 
@@ -51,6 +52,7 @@ export default function RootLayout({
     >
       <body className="flex min-h-full flex-col">
         <ServiceWorkerRegistrar />
+        <SaveForOffline />
         <OfflineBanner />
         <TopBar />
         {children}

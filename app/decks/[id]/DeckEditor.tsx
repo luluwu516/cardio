@@ -13,6 +13,7 @@ import {
   priceSummary,
 } from "@/lib/cards/deck";
 import type { Game } from "@/lib/cards/types";
+import { savedCopiesChanged } from "@/lib/savedCopies";
 import { useDrafts, type Drafts } from "@/lib/useDrafts";
 import { useOnlineStatus } from "@/lib/useOnlineStatus";
 import { useQuantityEdits } from "@/lib/useQuantityEdits";
@@ -100,15 +101,19 @@ export function DeckEditor({
   // accumulates into one Confirm.
   const edits = useQuantityEdits(inDeckByExt);
 
+  // The list shows when each deck was last changed.
+  const changedPages = [`/decks/${deckId}`, "/decks"];
+
   // Notes being typed, keyed by cardId. Kept here, not in the rows, because Store
   // mode removes the rows.
   const storedNotes = useMemo(
     () => new Map(mainCards.map((c) => [c.cardId, c.note ?? ""])),
     [mainCards],
   );
-  const notes = useDrafts(storedNotes, (cardId, note) =>
-    callAction(setWishlistNote, deckId, cardId, note),
-  );
+  const notes = useDrafts(storedNotes, async (cardId, note) => {
+    await callAction(setWishlistNote, deckId, cardId, note);
+    savedCopiesChanged(changedPages);
+  });
   // Removing a focused input doesn't fire its blur, so the browser's Back would
   // lose the note.
   const saveNotes = useRef(notes.saveAll);
@@ -148,6 +153,7 @@ export function DeckEditor({
     setWlMenuOpen(false);
     try {
       const targetId = await run();
+      savedCopiesChanged([`/decks/${targetId}`, "/decks"]);
       router.push(`/decks/${targetId}`);
     } catch (e) {
       setWlError(
@@ -160,9 +166,17 @@ export function DeckEditor({
 
   function confirm(externalId: string) {
     if (!online) return;
-    edits.confirm(externalId, (change) =>
-      callAction(changeDeckCardQuantity, deckId, deckGame, externalId, change),
-    );
+    edits.confirm(externalId, async (change) => {
+      const outcome = await callAction(
+        changeDeckCardQuantity,
+        deckId,
+        deckGame,
+        externalId,
+        change,
+      );
+      savedCopiesChanged(changedPages);
+      return outcome;
+    });
   }
 
   // Store mode fully replaces the editor with the read-only shopping view.

@@ -1,0 +1,500 @@
+// Runs the real public/sw.js with fake caches and a fake network, because its
+// mistakes are about order: what is stored when downloads overlap, stall or end
+// after signing out. Not beside the file, since everything in public/ is served.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { createContext, runInContext } from "node:vm";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const ORIGIN = "https://cardio.test";
+const PAGES = "cardio-offline-v1";
+const FILES = "cardio-static-v1";
+const source = readFileSync(join(__dirname, "../public/sw.js"), "utf8");
+
+const abs = (key: string | Request) =>
+  new URL(typeof key === "string" ? key : key.url, ORIGIN).href;
+const noQuery = (url: string) => url.split("?")[0];
+
+class FakeCache {
+  entries = new Map<string, Response>();
+  async put(key: string | Request, res: Response) {
+    // Reads the body first, like a browser: a broken one stores nothing.
+    const body = await res.arrayBuffer();
+    this.entries.set(abs(key), new Response(body, { headers: res.headers }));
+  }
+  async keys(key?: string, opts?: { ignoreSearch?: boolean }) {
+    return [...this.entries.keys()]
+      .filter((url) =>
+        !key ? true : opts?.ignoreSearch
+          ? noQuery(url) === noQuery(abs(key))
+          : url === abs(key),
+      )
+      .map((url) => ({ url }) as Request);
+  }
+  async match(key: string | Request, opts?: { ignoreSearch?: boolean }) {
+    const [found] = await this.keys(abs(key), opts);
+    return found && this.entries.get(found.url)!.clone();
+  }
+  async delete(key: string | Request) {
+    return this.entries.delete(abs(key));
+  }
+}
+
+const page = (text: string, files = "") =>
+  `<!DOCTYPE html><html><head></head><body>${files}<p>${text}</p></body></html>`;
+const html = (body: string | ReadableStream, status = 200) =>
+  new Response(body, { status, headers: { "Content-Type": "text/html" } });
+
+/** A page whose body arrives when the test says so. */
+function slowHtml() {
+  let body!: ReadableStreamDefaultController<Uint8Array>;
+  const stream = new ReadableStream<Uint8Array>({ start: (c) => void (body = c) });
+  const send = (text: string) => body.enqueue(new TextEncoder().encode(text));
+  return {
+    res: html(stream),
+    send,
+    finish: (text: string) => (send(text), body.close()),
+    fail: () => body.error(new Error("Connection lost")),
+  };
+}
+
+type Answer = Response | Promise<Response>;
+
+function startWorker() {
+  const stores = new Map<string, FakeCache>();
+  const caches = {
+    open: async (name: string) => {
+      if (!stores.has(name)) stores.set(name, new FakeCache());
+      return stores.get(name)!;
+    },
+    keys: async () => [...stores.keys()],
+    delete: async (name: string) => stores.delete(name),
+    match: async (key: string | Request, opts?: { ignoreSearch?: boolean }) => {
+      for (const store of stores.values()) {
+        const res = await store.match(key, opts);
+        if (res) return res;
+      }
+    },
+  };
+  // Requests the worker sent, and how the network answers each.
+  const requests: string[] = [];
+  const net = {
+    answer: (path: string): Answer => {
+      throw new TypeError(`offline: ${path}`);
+    },
+  };
+  const fetch = async (input: string | Request) => {
+    const { pathname } = new URL(abs(input));
+    requests.push(pathname);
+    return net.answer(pathname);
+  };
+  const listeners: Record<string, (event: unknown) => void> = {};
+  const self = {
+    location: new URL(`${ORIGIN}/sw.js`),
+    addEventListener: (type: string, fn: (event: unknown) => void) =>
+      void (listeners[type] = fn),
+    skipWaiting: async () => {},
+    clients: { claim: async () => {} },
+  };
+  // Browsers resolve this against the worker's own address.
+  class WorkerResponse extends Response {
+    static redirect(url: string) {
+      return Response.redirect(new URL(url, ORIGIN));
+    }
+  }
+  runInContext(
+    source,
+    createContext({
+      self, caches, fetch, URL, Date, AbortController, TextDecoder,
+      Response: WorkerResponse, clearTimeout: (id: number) => clearTimeout(id),
+      setTimeout: (...args: Parameters<typeof setTimeout>) => setTimeout(...args),
+    }),
+  );
+
+  const background: Promise<unknown>[] = [];
+  const waitUntil = (p: Promise<unknown>) => void background.push(p);
+  function request(path: string, init: object = {}) {
+    let answer: Promise<Response> | undefined;
+    listeners.fetch({
+      request: {
+        url: ORIGIN + path, method: "GET", mode: "navigate", cache: "default",
+        headers: new Headers(), ...init,
+      },
+      respondWith: (p: Promise<Response>) => void (answer = p),
+      waitUntil,
+    });
+    return answer;
+  }
+  return {
+    net, requests, stores,
+    open: (path: string, init?: object) => request(path, init)!,
+    tapLink: (path: string, headers: Record<string, string> = {}) =>
+      request(`${path}?_rsc=x`, {
+        mode: "cors",
+        headers: new Headers({ RSC: "1", ...headers }),
+      }),
+    tell: (data: unknown, port?: object) =>
+      listeners.message({ data, ports: port ? [port] : [], waitUntil }),
+    activate: () => listeners.activate({ waitUntil }),
+    idle: () => Promise.allSettled(background),
+    signOut: () => stores.delete(PAGES),
+    saved: async (path: string) =>
+      (await (await caches.open(PAGES)).match(path))?.text(),
+    save: async (path: string, text: string, date = 0) =>
+      (await caches.open(PAGES)).put(
+        path,
+        new Response(text, {
+          headers: {
+            "Content-Type": "text/html; charset=utf-8",
+            Date: new Date(date).toUTCString(),
+          },
+        }),
+      ),
+    count: (path: string) => requests.filter((r) => r === path).length,
+  };
+}
+
+const never = new Promise<Response>(() => {});
+const settle = () => vi.advanceTimersByTimeAsync(1);
+
+let sw: ReturnType<typeof startWorker>;
+beforeEach(() => {
+  vi.useFakeTimers();
+  sw = startWorker();
+});
+afterEach(() => vi.useRealTimers());
+
+describe("weak signal", () => {
+  async function opensWithin(ms: number, answer: Promise<Response>) {
+    let text: string | undefined;
+    void answer.then(async (res) => (text = await res.text()));
+    await vi.advanceTimersByTimeAsync(ms);
+    return text;
+  }
+
+  it("shows the saved copy when the server never answers", async () => {
+    await sw.save("/collection", page("old"));
+    sw.net.answer = () => never;
+    expect(await opensWithin(4100, sw.open("/collection"))).toContain("old");
+  });
+
+  it("shows the saved copy when only the loading screen arrives", async () => {
+    await sw.save("/decks/1", page("old"));
+    const slow = slowHtml();
+    sw.net.answer = () => slow.res;
+    const answer = sw.open("/decks/1");
+    slow.send("<!DOCTYPE html><html><head></head><body>Loading");
+    expect(await opensWithin(4100, answer)).toContain("old");
+
+    slow.finish("<p>new</p></body></html>");
+    await settle();
+    expect(await sw.saved("/decks/1")).toContain("new");
+  });
+
+  it("keeps the saved copy when the page stops halfway", async () => {
+    await sw.save("/decks/1", page("old"));
+    const slow = slowHtml();
+    sw.net.answer = () => slow.res;
+    const answer = sw.open("/decks/1");
+    slow.send("<!DOCTYPE html><html>half");
+    expect(await opensWithin(4100, answer)).toContain("old");
+    slow.fail();
+    await settle();
+    expect(await sw.saved("/decks/1")).toContain("old");
+  });
+
+  it("waits for new scripts too, or the page would have no styles", async () => {
+    await sw.save("/decks", page("old"));
+    sw.net.answer = (path) =>
+      path === "/decks"
+        ? html(page("new", '<script src="/_next/static/chunks/new.js"></script>'))
+        : never;
+    expect(await opensWithin(4100, sw.open("/decks"))).toContain("old");
+  });
+
+  it("shows a complete page without React's delay, but saves it unchanged", async () => {
+    const delay = "requestAnimationFrame(function(){$RT=performance.now()});";
+    await sw.save("/decks", page("old"));
+    sw.net.answer = () => html(page(`<script>${delay}</script>new`));
+    const text = await (await sw.open("/decks")).text();
+    expect(text).toContain("<script></script>new");
+    await sw.idle();
+    expect(await sw.saved("/decks")).toContain(delay);
+  });
+
+  it("waits only once when launching", async () => {
+    await sw.save("/collection", page("old"));
+    sw.net.answer = () => never;
+    const launch = sw.open("/");
+    await vi.advanceTimersByTimeAsync(4100);
+    expect((await launch).headers.get("Location")).toBe(`${ORIGIN}/collection`);
+    expect(await opensWithin(50, sw.open("/collection"))).toContain("old");
+  });
+
+  it("splits one wait between a slow launch and a slow page", async () => {
+    await sw.save("/collection", page("old"));
+    sw.net.answer = (path) =>
+      path === "/"
+        ? new Promise((r) => setTimeout(r, 3000, new Response("")))
+        : never;
+    const launch = sw.open("/");
+    await vi.advanceTimersByTimeAsync(3000);
+    await launch;
+    expect(await opensWithin(1100, sw.open("/collection"))).toContain("old");
+  });
+
+  it("makes a tapped link fall back to the saved page without a second wait", async () => {
+    await sw.save("/decks/1", page("old"));
+    sw.net.answer = () => never;
+    const link = sw.tapLink("/decks/1")!;
+    await vi.advanceTimersByTimeAsync(4100);
+    expect((await link).type).toBe("error");
+    expect(await opensWithin(50, sw.open("/decks/1"))).toContain("old");
+  });
+
+  it("keeps waiting when there is no saved copy", async () => {
+    sw.net.answer = () =>
+      new Promise((r) => setTimeout(() => r(html(page("first"))), 60_000));
+    expect(await opensWithin(59_000, sw.open("/decks/1"))).toBeUndefined();
+    expect(await opensWithin(61_000, sw.open("/decks/2"))).toContain("first");
+  });
+
+  it("goes back to the network as soon as a page loads quickly", async () => {
+    await sw.save("/decks", page("old"));
+    sw.net.answer = () => never;
+    await opensWithin(4100, sw.open("/decks"));
+    sw.net.answer = () => html(page("new"));
+    sw.tell({ type: "changed", paths: ["/collection"] });
+    await settle();
+    expect(await opensWithin(10, sw.open("/decks"))).toContain("new");
+  });
+
+  it("lets a requested refresh take its time", async () => {
+    await sw.save("/decks/1", page("old"));
+    sw.net.answer = () => html(page("new"));
+    const reply = vi.fn();
+    sw.tell({ type: "reload", path: "/decks/1" }, { postMessage: reply });
+    await settle();
+    expect(reply).toHaveBeenCalledWith(true);
+    sw.net.answer = () =>
+      new Promise((r) => setTimeout(() => r(new Response("data")), 20_000));
+    const link = sw.tapLink("/decks/1")!;
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect((await link).type).not.toBe("error");
+  });
+});
+
+describe("saved copies", () => {
+  it("saves a page opened by a link, but not the page data", async () => {
+    sw.net.answer = () => html(page("deck"));
+    await sw.tapLink("/decks/1");
+    await sw.idle();
+    expect(await sw.saved("/decks/1")).toContain("deck");
+    expect(sw.stores.get(PAGES)!.entries.size).toBe(1);
+  });
+
+  it("doesn't save a page that was only prefetched", async () => {
+    sw.net.answer = () => new Response("prefetch");
+    await sw.tapLink("/decks/1", { "Next-Router-Prefetch": "1" });
+    await sw.idle();
+    expect(sw.count("/decks/1")).toBe(1);
+    expect(await sw.saved("/decks/1")).toBeUndefined();
+  });
+
+  it("runs one download and queues one, and ends with the newest", async () => {
+    const answers: Array<(res: Response) => void> = [];
+    sw.net.answer = () => new Promise((resolve) => answers.push(resolve));
+    for (let i = 0; i < 8; i++) sw.tell({ type: "changed", paths: ["/collection"] });
+    await settle();
+    expect(sw.count("/collection")).toBe(1);
+    answers[0](html(page("early")));
+    await settle();
+    expect(sw.count("/collection")).toBe(2);
+    answers[1](html(page("final")));
+    await sw.idle();
+    expect(sw.count("/collection")).toBe(2);
+    expect(await sw.saved("/collection")).toContain("final");
+  });
+
+  it("drops a download that went silent when a newer one is wanted", async () => {
+    await sw.save("/decks/1", page("old"));
+    sw.net.answer = () => slowHtml().res; // the signal is gone
+    void sw.open("/decks/1");
+    await vi.advanceTimersByTimeAsync(20_000);
+    sw.net.answer = () => html(page("new"));
+    const reply = vi.fn();
+    sw.tell({ type: "reload", path: "/decks/1" }, { postMessage: reply });
+    await settle();
+    expect(reply).toHaveBeenCalledWith(true);
+    expect(await sw.saved("/decks/1")).toContain("new");
+  });
+
+  it("doesn't let an older page overwrite a newer one", async () => {
+    const slow = slowHtml();
+    sw.net.answer = () => slow.res;
+    await sw.open("/collection"); // first visit, still streaming
+    sw.net.answer = () => html(page("after the edit"));
+    await sw.save("/collection", page("x"));
+    await sw.open("/collection");
+    await settle();
+    slow.finish(page("before the edit"));
+    await sw.idle();
+    expect(await sw.saved("/collection")).toContain("after the edit");
+  });
+
+  it.each([
+    ["the server fails", () => html("down", 503)],
+    ["the query failed", () => html(page("<p data-offline-skip>error</p>"))],
+    ["the connection is gone", () => Promise.reject(new TypeError("offline"))],
+    ["the page is cut off", () => html("<!DOCTYPE html><html>half")],
+  ])("keeps the old copy when %s", async (_, answer) => {
+    await sw.save("/collection", page("old"));
+    sw.net.answer = answer;
+    sw.tell({ type: "changed", paths: ["/collection"] });
+    await sw.idle();
+    expect(await sw.saved("/collection")).toContain("old");
+  });
+
+  it("tries again once back online", async () => {
+    sw.tell({ type: "changed", paths: ["/collection"] });
+    await sw.idle();
+    sw.net.answer = () => html(page("new"));
+    sw.tell({ type: "online" });
+    await sw.idle();
+    expect(await sw.saved("/collection")).toContain("new");
+  });
+
+  it("removes a deleted deck, even while it is being downloaded", async () => {
+    await sw.save("/decks/1", page("deck"));
+    const slow = slowHtml();
+    sw.net.answer = () => slow.res;
+    sw.tell({ type: "changed", paths: ["/decks/1"] });
+    await settle();
+    sw.tell({ type: "deleted", path: "/decks/1" });
+    slow.finish(page("deck"));
+    await sw.idle();
+    expect(await sw.saved("/decks/1")).toBeUndefined();
+  });
+
+  it("removes a page that no longer exists", async () => {
+    await sw.save("/decks/1", page("deck"));
+    sw.net.answer = () =>
+      html(page('<script>$RX("B:0","NEXT_HTTP_ERROR_FALLBACK;404")</script>'));
+    await sw.open("/decks/1");
+    await sw.idle();
+    expect(await sw.saved("/decks/1")).toBeUndefined();
+  });
+
+  it("updates the list when it doesn't show a deck yet", async () => {
+    await sw.save("/decks", page("no decks"));
+    sw.net.answer = (path) => html(page(path === "/decks" ? "abc" : "new deck"));
+    sw.tell({ type: "visited", path: "/decks/abc" });
+    await sw.idle();
+    expect(await sw.saved("/decks")).toContain("abc");
+  });
+
+  it("updates only the saved decks that contain the changed card", async () => {
+    await sw.save("/decks/1", page("card 123"));
+    await sw.save("/decks/2", page("card 456"));
+    sw.net.answer = () => html(page("card 123"));
+    sw.tell({ type: "changed", paths: ["/collection"], cardInDecks: "123" });
+    await sw.idle();
+    expect(sw.count("/decks/1")).toBe(1);
+    expect(sw.count("/decks/2")).toBe(0);
+  });
+
+  it("uses the newest copy of an older version, then keeps only the new one", async () => {
+    await sw.save("/collection?q=b", page("newer"), 2000);
+    await sw.save("/collection?q=a", page("older"), 1000);
+    await sw.save("/collection?_rsc=1", "data");
+    expect(await (await sw.open("/collection")).text()).toContain("newer");
+    sw.net.answer = () => html(page("now"));
+    sw.tell({ type: "online" });
+    await sw.open("/collection");
+    await sw.idle();
+    expect([...sw.stores.get(PAGES)!.entries.keys()]).toEqual([`${ORIGIN}/collection`]);
+  });
+
+  it("still opens a page that an older version saved only as page data", async () => {
+    const cache = new FakeCache();
+    sw.stores.set(PAGES, cache);
+    await cache.put("/decks/1?_rsc=old", new Response("deck data"));
+    // Next asks for what its prefetch lacked, so both must come from the cache.
+    const link = await sw.tapLink("/decks/1");
+    const prefetch = await sw.tapLink("/decks/1", { "Next-Router-Prefetch": "1" });
+    expect(await link!.text()).toBe("deck data");
+    expect(await prefetch!.text()).toBe("deck data");
+  });
+
+  it("marks a saved copy with the time it was made", async () => {
+    await sw.save("/decks", page('<div data-rendered-at="1766650000000"></div>'));
+    expect(await (await sw.open("/decks")).text()).toContain(
+      '<head><meta name="cardio-saved-copy" content="1766650000000">',
+    );
+  });
+});
+
+describe("signing out", () => {
+  it("doesn't bring private pages back from a running or queued download", async () => {
+    await sw.save("/collection", page("Alice"));
+    const slow = slowHtml();
+    sw.net.answer = () => slow.res;
+    const answer = sw.open("/collection");
+    await vi.advanceTimersByTimeAsync(4100);
+    await answer;
+    sw.tell({ type: "changed", paths: ["/collection"] });
+    sw.signOut();
+    // Signed out, so the queued download gets the redirect to /login.
+    sw.net.answer = () => new Response(null, { status: 307 });
+    slow.finish(page("Alice"));
+    await sw.idle();
+    expect(await sw.saved("/collection")).toBeUndefined();
+  });
+
+  it("puts only build files in the cache that is kept", async () => {
+    sw.net.answer = (path) =>
+      path.startsWith("/_next/") ? new Response("js") : html(page("Alice", '"/_next/static/chunks/a.js"'));
+    await sw.open("/collection");
+    await sw.idle();
+    expect([...sw.stores.get(FILES)!.entries.keys()]).toEqual([
+      `${ORIGIN}/_next/static/chunks/a.js`,
+    ]);
+  });
+});
+
+describe("build files", () => {
+  const files = () => [...sw.stores.get(FILES)!.entries.keys()].map((u) => u.split("/").pop());
+
+  it("deletes those of old deployments, but not what a saved page needs", async () => {
+    let build = 1;
+    sw.net.answer = (path) => {
+      if (path.endsWith(".css")) return new Response(`url(../media/font${build}.woff2)`);
+      if (path.startsWith("/_next/")) return new Response("file");
+      return html(page("x", `"/_next/static/chunks/${build}.js" "/_next/static/chunks/${build}.css"`));
+    };
+    for (build = 1; build <= 3; build++) {
+      sw.tell({ type: "changed", paths: build === 1 ? ["/decks/1", "/collection"] : ["/collection"] });
+      await sw.open(`/_next/static/media/font${build}.woff2`, { mode: "cors" });
+      await sw.idle();
+    }
+    // Build 1 is still used by the deck; build 2 by nothing.
+    expect(files().sort()).toEqual(
+      ["1.css", "1.js", "3.css", "3.js", "font1.woff2", "font3.woff2"],
+    );
+  });
+
+  it("keeps both caches on update, and moves files out of the old one", async () => {
+    await sw.save("/_next/static/chunks/a.js", "js");
+    await sw.save("/decks", page("old"));
+    sw.activate();
+    await sw.idle();
+    expect(await sw.saved("/decks")).toContain("old");
+    sw.net.answer = (path) => {
+      if (path !== "/decks") throw new TypeError("offline");
+      return html(page("new", '"/_next/static/chunks/a.js"'));
+    };
+    await sw.open("/decks");
+    await sw.idle();
+    expect(files()).toEqual(["a.js"]);
+  });
+});

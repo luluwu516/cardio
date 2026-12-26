@@ -84,7 +84,7 @@ cardIO tracks your inventory by card and rarity, then builds decks against it. W
 | **Styling** | Tailwind CSS 4 |
 | **Backend** | Supabase: Postgres, Auth, Row-Level Security, cookie sessions via `@supabase/ssr` |
 | **Data sources** | YGOPRODeck API (YGO) · Scryfall API (MTG) |
-| **PWA / Offline** | Web App Manifest + custom service worker (network-first RSC caching) |
+| **PWA / Offline** | Web App Manifest + custom service worker (network-first, with a saved copy of every page you opened) |
 | **Testing** | Vitest 4 |
 | **Quality gate** | ESLint 9 · `tsc --noEmit` · GitHub Actions CI |
 | **Infra** | Vercel (hosting + Cron) · Supabase (managed Postgres) |
@@ -196,10 +196,11 @@ npm run dev     # http://localhost:3000
 **Solution.** I wrote the worker by hand instead of pulling in Workbox or Serwist, which both want a webpack config this Turbopack build doesn't have. It branches on request shape:
 
 - Hashed build assets under `/_next/static/` are immutable, so they go cache-first.
-- Document and RSC requests (`mode === "navigate"`, or an `RSC` header or `_rsc` param) go network-first, falling back to a cache match with `ignoreSearch: true`, which lets a cached page answer despite the rotating hash.
+- Documents go network-first. Each page keeps one saved HTML copy, which answers when the network is gone or needs more than 3.5 seconds for the whole page. The loading skeleton streams first, so waiting for the first byte alone would leave the user looking at it.
+- RSC requests go to the network and are never saved, because a payload only fits the router state it was made for. When one fails, the worker answers with an error, Next falls back to a document request, and that gets the saved copy.
 - `/api/*`, `/auth/*` and every non-GET request pass through untouched, so writes and live search fail offline instead of returning stale data.
 
-**Result.** The collection page already ships every owned row and filters, sorts and pages in the browser, so caching that one response covers the entire offline experience, search included. The worker registers in production alone, since dev Turbopack rotates asset hashes that a cache would keep serving stale. Logging out clears the cache, which holds authenticated HTML.
+**Result.** The collection page already ships every owned row and filters, sorts and pages in the browser, so caching that one response covers the entire offline experience, search included. After every save the app tells the worker which pages changed, so the copies include your own edits. The worker registers in production alone, since dev Turbopack rotates asset hashes that a cache would keep serving stale. Logging out clears the saved pages, which hold authenticated HTML, and keeps the build files.
 
 ### 2. Data integrity and concurrency on a shared table
 

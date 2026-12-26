@@ -1,46 +1,67 @@
 // cardIO offline shell.
 //
-// Goal (scoped): let the user browse their already-visited pages — chiefly
-// /collection — with no network. The collection page ships every owned row in
-// its payload and does all filter/sort/search client-side, so once the page is
-// cached the whole read-only browsing experience works offline "for free".
-// Writes (quantity edits, deck edits, backup) and live search need the network;
-// the UI disables those buttons when offline (see lib/useOnlineStatus.ts), and
-// this worker never caches their requests.
+// Goal: every page the user has opened can be read again with no network, or in a
+// shop where the signal is too weak to load anything. The collection page ships
+// every owned row and filters in the browser, so its saved copy works in full.
+// Writes and live search need the network; the UI disables them offline (see
+// lib/useOnlineStatus.ts), and this worker never touches their requests.
 //
-// Strategy:
-//   - static build assets (/_next/static/*, immutable + hashed) → cache-first
-//   - page documents + RSC payloads                             → network-first,
-//     falling back to the cache when offline or when the server answers 503
-//     (the proxy does that while Supabase is down). Each page keeps one HTML
-//     copy, whatever its query string: see savePage() and latestPage()
-//   - "/" in those same cases                                   → redirect to
-//     /collection, which "/" does online too. Installed apps launch at "/", and
-//     a redirect is never cached.
-//   - everything else same-origin                               → cache-first
-//   - /api/* and /auth/* (dynamic / security-sensitive)         → passthrough
-//   - non-GET (server actions, mutations) and cross-origin      → passthrough
+// Requests:
+//   - /_next/static/* (immutable, hashed)  → cache-first, in STATIC
+//   - page HTML                            → network, or the saved copy when offline,
+//     on a 503, or when the whole page takes longer than LIMIT
+//   - page data for a tapped link (RSC)    → the same, but it is never saved. When it
+//     fails, Next loads the page's HTML instead, which gets the saved copy. So
+//     links and direct visits always show the same one.
+//   - "/"                                  → network, or a redirect to /collection.
+//     Installed apps launch at "/", and a redirect is never cached.
+//   - /api, /auth, non-GET, cross-origin   → not handled
+//   - everything else same-origin (icons)  → cache-first
 //
-// Next often shows /collection without requesting its HTML, e.g. after signing in
-// with email, but launching the app offline needs that HTML. So the page sends a
-// message once it has loaded, and saveCollection() downloads the HTML if missing.
+// Each page has one saved HTML copy, without its query string. It is replaced when
+// the page is opened, and when the app reports a saved change (lib/savedCopies.ts).
 //
-// The cache holds authenticated HTML, so it's wiped on logout — see
-// components/ClearOfflineCache.tsx, mounted on the login page.
+// CACHE holds private pages, so /login deletes it (components/ClearOfflineCache.tsx).
+// Every download opens the cache before it fetches: once /login has deleted the
+// cache, that handle points at the deleted one, so a late write can't bring the
+// previous user's pages back.
 
 // Bump the suffix only when the format of the cached content changes: it deletes
 // the offline collection from every device on the next activate.
 const CACHE = "cardio-offline-v1";
 
-const HOME = "/collection";
+// Scripts, styles and fonts only. Nothing private, so signing out keeps it, and a
+// saved page can still run when the browser has dropped its own HTTP cache.
+const STATIC = "cardio-static-v1";
+const STATIC_PATH = "/_next/static/";
 
-// Sent by app/collection/SaveForOffline.tsx.
-const SAVE_COLLECTION = "save-collection";
+const HOME = "/collection";
+const DECKS = "/decks";
+
+// How long to wait for a page that has a saved copy. The user should see one within
+// 5 seconds, and a phone needs part of that to show a large collection.
+const LIMIT = 3500;
+// After a page was too slow, use saved copies right away for this long, or until
+// something loads within LIMIT again.
+const SLOW_PERIOD = 15000;
+// Give up on a background download after this, so it can't block the next one.
+const DOWNLOAD_LIMIT = 180000;
+// A download that has been silent for this long is dropped when a newer one is
+// wanted. Its connection probably died while the signal was away.
+const SILENT_LIMIT = 5000;
 
 // Pages put this attribute on the message they show when a query fails. They
 // still answer 200 (loading.tsx has already started the stream), so this is the
-// only way to tell that a page must not replace a good cached copy.
+// only way to tell that a page must not replace a good saved copy.
 const DO_NOT_CACHE = "data-offline-skip";
+// For the same reason a missing page can answer 200. React then calls $RX with
+// this. Text in the page can't look like it, because its quotes are escaped.
+const NOT_FOUND = /\$RX\("[^"]*","NEXT_HTTP_ERROR_FALLBACK;404"/;
+
+// React notes the first paint and then holds the content back for 300 ms, so that a
+// streamed page doesn't flicker. A page that is already complete needs no wait.
+// If React changes this text, nothing is replaced and the wait is back.
+const REVEAL_DELAY = "requestAnimationFrame(function(){$RT=performance.now()});";
 
 const OFFLINE_HTML = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -76,7 +97,9 @@ self.addEventListener("activate", (event) => {
     (async () => {
       const keys = await caches.keys();
       await Promise.all(
-        keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)),
+        keys
+          .filter((k) => k !== CACHE && k !== STATIC)
+          .map((k) => caches.delete(k)),
       );
       await self.clients.claim();
     })(),
@@ -93,133 +116,536 @@ self.addEventListener("fetch", (event) => {
     return; // never cache API results or the OAuth callback
   }
 
-  if (url.pathname.startsWith("/_next/static/")) {
-    event.respondWith(cacheFirst(req));
+  if (url.pathname.startsWith(STATIC_PATH)) {
+    event.respondWith(cacheFirst(req, STATIC));
     return;
   }
 
-  const isRsc =
-    req.headers.get("RSC") === "1" || url.searchParams.has("_rsc");
-  if (req.mode === "navigate" || isRsc) {
-    event.respondWith(networkFirst(event));
+  if (req.headers.get("RSC") === "1" || url.searchParams.has("_rsc")) {
+    const isPrefetch =
+      req.headers.has("Next-Router-Prefetch") ||
+      req.headers.has("Next-Router-Segment-Prefetch");
+    if (isPrefetch) {
+      event.respondWith(fetch(req).catch(() => oldPageData(req)));
+    } else if (isAppPage(url.pathname)) {
+      event.respondWith(openLink(event, url.pathname));
+    }
     return;
   }
 
-  event.respondWith(cacheFirst(req));
+  if (req.mode === "navigate") {
+    if (url.pathname === "/") event.respondWith(launch(event));
+    else event.respondWith(openPage(event, url.pathname));
+    return;
+  }
+
+  if (!isAppPage(url.pathname)) event.respondWith(cacheFirst(req, CACHE));
 });
 
 self.addEventListener("message", (event) => {
-  if (event.data === SAVE_COLLECTION) event.waitUntil(saveCollection());
+  const work = handleMessage(event.data, event.ports?.[0]);
+  if (work) event.waitUntil(work.catch(() => {}));
 });
 
-async function cacheFirst(req) {
-  const cached = await caches.match(req);
-  if (cached) return cached;
-  try {
-    const res = await fetch(req);
-    if (res && res.ok) {
-      const cache = await caches.open(CACHE);
-      cache.put(req, res.clone());
-    }
-    return res;
-  } catch {
-    return cached || Response.error();
+function handleMessage(data, port) {
+  switch (data?.type ?? data) {
+    // The page is on the screen. Next can show one without any request this
+    // worker sees: on the first visit, or after an action that redirects.
+    case "visited":
+      return saveIfMissing(data.path);
+    // Sent by pages from before "visited" existed.
+    case "save-collection":
+      return saveIfMissing(HOME);
+    // Something was saved on the server, so these copies are out of date.
+    case "changed":
+      return saveChanged(data);
+    case "deleted":
+      return forget(data.path);
+    case "online":
+      slowUntil = 0;
+      return retryFailed();
+    // "Load latest" on a saved copy. Answers whether the newest page is stored.
+    case "reload":
+      return savePath(data.path).then((ok) => {
+        // The page asks for its data next. That must not time out: the user may
+        // have unconfirmed changes, which a full page load would lose.
+        if (ok) patient.add(data.path);
+        port?.postMessage(ok);
+      });
   }
 }
 
-// Reads its own copy of the response, so the page isn't held up. Returns whether
-// the response was saved.
-async function cachePage(cache, req, res) {
-  const text = await res.clone().text();
-  if (text.includes(DO_NOT_CACHE)) return false;
-  await cache.put(req, res);
-  return true;
+function isAppPage(path) {
+  return /^\/(collection|search|decks|cards)(\/|$)/.test(path);
+}
+
+async function cacheFirst(req, name) {
+  const cached = await caches.match(req);
+  if (cached) return cached;
+  const cache = await caches.open(name);
+  const res = await fetch(req);
+  if (res.ok) {
+    if (name === STATIC) staticAdded = true;
+    cache.put(req, res.clone()).catch(() => {});
+  }
+  return res;
+}
+
+function within(promise, ms) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(reject, ms, new Error("Too slow"))),
+  ]);
+}
+
+// ─── Weak signal ────────────────────────────────────────────────────────────
+
+let slowUntil = 0;
+// The deadline set by "/", so launching doesn't wait once for it and once more
+// for /collection.
+let launchDeadline = 0;
+// Pages whose next data request waits as long as it takes.
+const patient = new Set();
+
+const isSlow = () => Date.now() < slowUntil;
+const markSlow = () => {
+  slowUntil = Date.now() + SLOW_PERIOD;
+};
+
+// ─── Requests ───────────────────────────────────────────────────────────────
+
+async function launch(event) {
+  const cache = await caches.open(CACHE);
+  const hasCopy = !!(await savedPage(cache, HOME));
+  if (hasCopy && isSlow()) return Response.redirect(HOME);
+  launchDeadline = Date.now() + LIMIT;
+  try {
+    const answer = fetch(event.request);
+    const res = await (hasCopy ? within(answer, LIMIT) : answer);
+    if (res.status !== 503) return res;
+  } catch {
+    if (hasCopy) markSlow();
+  }
+  return Response.redirect(HOME);
+}
+
+async function openPage(event, path) {
+  const req = event.request;
+  if (!isAppPage(path)) return fetch(req).catch(offlineResponse);
+
+  const cache = await caches.open(CACHE);
+  const copy = await savedPage(cache, path);
+
+  // The browser's own reload button asks for a real try, even when it is slow.
+  const isReload = req.cache === "reload" || req.cache === "no-cache";
+  if (copy && isSlow() && !isReload) {
+    event.waitUntil(jobs.get(path)?.done ?? savePath(path));
+    return showCopy(copy);
+  }
+
+  const load = startLoad(cache, path, () => fetch(req));
+  if (!copy) {
+    // Nothing to fall back on, so stream the page and wait as long as it takes.
+    event.waitUntil(jobs.has(path) ? load.stored : startJob(path, () => load.stored));
+    return load.response.catch(offlineResponse);
+  }
+
+  const wait =
+    path === HOME && launchDeadline > Date.now()
+      ? launchDeadline - Date.now()
+      : LIMIT;
+  try {
+    // Until the whole page is here, scripts included: the first bytes are only
+    // the loading screen, and once they are sent there is no way back.
+    const res = await within(load.ready, wait);
+    if (res.status !== 503) {
+      event.waitUntil(load.stored.then(retryFailed));
+      return res;
+    }
+  } catch {
+    markSlow();
+  }
+  // Keep loading in the background, unless another download of this page is.
+  event.waitUntil(jobs.get(path)?.done ?? startJob(path, () => load.stored));
+  return showCopy(copy);
+}
+
+async function openLink(event, path) {
+  const req = event.request;
+  const cache = await caches.open(CACHE);
+  const copy = await savedPage(cache, path);
+
+  if (patient.delete(path)) return fetch(req);
+
+  if (!copy) {
+    const answer = fetch(req);
+    const save = answer.then(async (res) => {
+      if (!res.ok || res.redirected) return false;
+      await res.clone().arrayBuffer(); // the page's own download goes first
+      return download(path);
+    });
+    event.waitUntil(jobs.has(path) ? save : startJob(path, () => save));
+    try {
+      const res = await answer;
+      if (res.status !== 503) return res;
+    } catch {}
+    return oldPageData(req);
+  }
+
+  // An error makes Next load the page's HTML, and openPage shows the saved copy.
+  if (isSlow()) return Response.error();
+  const abort = new AbortController();
+  try {
+    const res = await within(
+      (async () => {
+        const res = await fetch(req, { signal: abort.signal });
+        if (res.ok) await res.clone().arrayBuffer();
+        return res;
+      })(),
+      LIMIT,
+    );
+    if (res.status !== 503) {
+      if (res.ok && !res.redirected) {
+        event.waitUntil(savePath(path).then(retryFailed));
+      }
+      return res;
+    }
+  } catch {
+    abort.abort();
+  }
+  markSlow();
+  return Response.error();
+}
+
+// Older versions of this worker saved page data, and a page opened only by links may
+// have nothing else until it is opened again. Next asks for the rest of what its
+// prefetch returned, so the two only fit together: both must come from here.
+async function oldPageData(req) {
+  return (await caches.match(req, { ignoreSearch: true })) ?? Response.error();
+}
+
+// Tells the page that it is a saved copy, and which one: SavedCopyNotice compares
+// this with the time its own content was made.
+async function showCopy(res) {
+  const html = await res.text();
+  const madeAt = html.match(/data-rendered-at="(\d+)"/)?.[1];
+  return completePage(
+    madeAt
+      ? html.replace(
+          "<head>",
+          `<head><meta name="cardio-saved-copy" content="${madeAt}">`,
+        )
+      : html,
+  );
+}
+
+function completePage(html) {
+  return new Response(html.replace(REVEAL_DELAY, ""), {
+    headers: { "Content-Type": "text/html; charset=utf-8" },
+  });
+}
+
+// ─── Saved copies ───────────────────────────────────────────────────────────
+
+// Downloads can finish out of order. Each gets a number when it starts, and
+// `newest` holds the number of the last one stored (or removed) per page.
+let lastLoad = 0;
+const newest = new Map();
+
+// Starts loading a page. `response` is the answer itself, `ready` the same once
+// every byte and script is here, and `stored` whether the saved copy now matches
+// the server.
+function startLoad(cache, path, request) {
+  const id = ++lastLoad;
+  const startedAt = Date.now();
+  const response = request();
+  heardAt.set(path, startedAt);
+  const page = response.then(async (res) => {
+    // Cloned before the caller can use up the body.
+    const html = res.ok && isHtml(res) ? readPage(path, res.clone()) : null;
+    return { res, html };
+  });
+  const loaded = page.then(async ({ res, html }) => {
+    if (!html) return { res, html: null };
+    const text = await html;
+    const assets = assetsOf(text);
+    inUse.set(id, assets);
+    const complete = await saveAssets(assets);
+    if (Date.now() - startedAt < LIMIT) slowUntil = 0;
+    return { res, html: complete ? text : null };
+  });
+  const stored = loaded
+    .then(({ res, html }) => {
+      if (res.status === 404 || (html && NOT_FOUND.test(html))) {
+        return removeCopies(cache, path, id);
+      }
+      return html ? store(cache, path, id, html) : false;
+    })
+    .finally(() => inUse.delete(id));
+  // Callers may ignore some of these, and a failure is not an error here.
+  const ready = loaded.then(({ res, html }) => (html ? completePage(html) : res));
+  for (const p of [response, page, ready, stored]) p.catch(() => {});
+  return { response, ready, stored };
+}
+
+// Like res.text(), but notes when the last part arrived.
+async function readPage(path, res) {
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let html = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return html + decoder.decode();
+    heardAt.set(path, Date.now());
+    html += decoder.decode(value, { stream: true });
+  }
 }
 
 function isHtml(res) {
   return (res.headers.get("Content-Type") ?? "").startsWith("text/html");
 }
 
-// Every saved HTML copy of the page at `url`, ignoring the query string. Older
-// versions of this worker saved one copy per full URL, so there can be several.
-async function savedPages(cache, url) {
-  const keys = await cache.keys(url, { ignoreSearch: true });
-  const pages = await Promise.all(
-    keys.map(async (key) => ({ key, res: await cache.match(key) })),
-  );
-  return pages.filter(({ res }) => res && isHtml(res));
+// One write at a time, so checking the number and writing can't be interleaved.
+let writing = Promise.resolve();
+function inTurn(write) {
+  const done = writing.then(write);
+  writing = done.catch(() => {});
+  return done;
 }
 
-// Saves a page's HTML without its query string, so the next visit replaces this
-// copy however the page was opened. Copies left by older versions are deleted,
-// but only once the new one is stored.
-async function savePage(cache, url, res) {
-  const { origin, pathname } = new URL(url, self.location.origin);
-  const pageUrl = origin + pathname;
-  if (!(await cachePage(cache, pageUrl, res))) return;
-  for (const { key } of await savedPages(cache, pageUrl)) {
-    if (key.url !== pageUrl) await cache.delete(key);
+async function store(cache, path, id, html) {
+  // The ending is missing when the server or the connection stopped halfway.
+  if (html.includes(DO_NOT_CACHE) || !html.trimEnd().endsWith("</html>")) {
+    return false;
   }
-}
-
-// The most recently saved HTML copy. Compares the server's Date header rather
-// than trusting the order in which the browser lists cached entries.
-async function latestPage(cache, url) {
-  const savedAt = ({ res }) => Date.parse(res.headers.get("Date")) || 0;
-  const pages = await savedPages(cache, url);
-  if (pages.length === 0) return undefined;
-  return pages.reduce((a, b) => (savedAt(b) >= savedAt(a) ? b : a)).res;
-}
-
-// The latest write of the /collection HTML. The page can send its message while
-// its own HTML is still being saved, and waiting avoids a second download.
-let collectionWrite = Promise.resolve();
-
-function saveCollection() {
-  collectionWrite = collectionWrite.catch(() => {}).then(async () => {
-    // Open the cache before fetching. If /login deletes it meanwhile, this handle
-    // still points at the deleted cache, so private data can't be written back.
-    const cache = await caches.open(CACHE);
-    // Next's `Vary: rsc` keeps this from matching a cached RSC payload.
-    if (await cache.match(HOME, { ignoreSearch: true })) return;
-    // "manual" so a redirect to /login isn't followed and saved as /collection.
-    const res = await fetch(HOME, { redirect: "manual" });
-    if (res.ok) await savePage(cache, HOME, res);
+  const saved = await inTurn(async () => {
+    if (id < (newest.get(path) ?? 0)) return true; // a newer one is stored
+    await cache.put(
+      pageUrl(path),
+      new Response(html, {
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          Date: new Date().toUTCString(),
+        },
+      }),
+    );
+    newest.set(path, id);
+    // Left by older versions: one copy per query string, and page data. Only
+    // deleted now that the new copy is stored.
+    for (const key of await everyEntry(cache, path)) {
+      if (key.url !== pageUrl(path)) await cache.delete(key);
+    }
+    await removeOldAssets();
+    return true;
   });
-  // Failing only means no offline copy yet; the next visit tries again.
-  return collectionWrite.catch(() => {});
+  failed.delete(path);
+  await saveListOf(cache, path);
+  return saved;
 }
 
-async function networkFirst(event) {
-  const req = event.request;
-  const { pathname } = new URL(req.url);
-  const isPage = req.mode === "navigate";
-  const cache = await caches.open(CACHE);
-  // `ignoreSearch` so a cached page still matches when Next appends a per-build
-  // `?_rsc=` hash to the client-navigation request.
-  const fromCache = async () =>
-    (isPage && (await latestPage(cache, req.url))) ||
-    cache.match(req, { ignoreSearch: true });
-  try {
-    const res = await fetch(req);
-    if (res.ok) {
-      const write =
-        isPage && isHtml(res)
-          ? savePage(cache, req.url, res.clone())
-          : cachePage(cache, req, res.clone());
-      event.waitUntil(write);
-      if (isPage && pathname === HOME) collectionWrite = write;
-    }
-    if (res.status === 503) {
-      if (isPage && pathname === "/") return Response.redirect(HOME);
-      return (await fromCache()) ?? res;
-    }
-    return res;
-  } catch {
-    if (isPage && pathname === "/") return Response.redirect(HOME);
-    const cached = await fromCache();
-    if (cached) return cached;
-    if (isPage) return offlineResponse();
-    return Response.error();
+function removeCopies(cache, path, id) {
+  return inTurn(async () => {
+    if (id < (newest.get(path) ?? 0)) return true;
+    newest.set(path, id);
+    failed.delete(path);
+    for (const key of await everyEntry(cache, path)) await cache.delete(key);
+    return true;
+  });
+}
+
+// A deck that the saved list doesn't show was just created.
+async function saveListOf(cache, path) {
+  if (!path.startsWith(`${DECKS}/`)) return;
+  const list = await savedPage(cache, DECKS);
+  if (list && !(await list.text()).includes(path.slice(DECKS.length + 1))) {
+    await savePath(DECKS);
   }
+}
+
+const pageUrl = (path) => self.location.origin + path;
+
+// ignoreVary: page data saved by older versions only matches requests with the
+// same router headers otherwise.
+function everyEntry(cache, path) {
+  return cache.keys(pageUrl(path), { ignoreSearch: true, ignoreVary: true });
+}
+
+// The most recently saved HTML of a page. Older versions of this worker saved one
+// copy per full URL, so there can be several. Compares the Date header rather than
+// trusting the order in which the browser lists cached entries.
+async function savedPage(cache, path) {
+  let latest;
+  let latestAt = -1;
+  for (const key of await cache.keys(pageUrl(path), { ignoreSearch: true })) {
+    const res = await cache.match(key);
+    const at = Date.parse(res?.headers.get("Date")) || 0;
+    if (res && isHtml(res) && at >= latestAt) {
+      latest = res;
+      latestAt = at;
+    }
+  }
+  return latest;
+}
+
+// ─── Downloads in the background ────────────────────────────────────────────
+
+// The download running for each page. `again` queues exactly one more, however
+// many changes arrive meanwhile: it starts after them, so it includes them all.
+const jobs = new Map();
+// When each page's latest load last received something.
+const heardAt = new Map();
+// Pages whose copy is out of date because the download failed.
+const failed = new Set();
+
+// `start` returns what startLoad calls `stored`. The signal it gets ends a download
+// that isn't needed any more.
+function startJob(path, start = (signal) => download(path, signal)) {
+  const job = { again: false };
+  job.done = (async () => {
+    for (;;) {
+      const stop = new AbortController();
+      const stopped = new Promise((resolve) => {
+        stop.signal.addEventListener("abort", () => resolve(false));
+      });
+      job.stop = () => stop.abort();
+      const timer = setTimeout(job.stop, DOWNLOAD_LIMIT);
+      const ok = await Promise.race([start(stop.signal), stopped]).catch(
+        () => false,
+      );
+      clearTimeout(timer);
+      if (!job.again) {
+        jobs.delete(path);
+        return ok;
+      }
+      job.again = false;
+      start = (signal) => download(path, signal);
+    }
+  })();
+  jobs.set(path, job);
+  return job.done;
+}
+
+// Saves the page as it is now. Resolves to whether that worked.
+function savePath(path) {
+  if (!isAppPage(path)) return Promise.resolve(false);
+  const job = jobs.get(path);
+  if (!job) return startJob(path);
+  job.again = true;
+  if (Date.now() - heardAt.get(path) > SILENT_LIMIT) job.stop();
+  return job.done;
+}
+
+async function download(path, signal) {
+  const cache = await caches.open(CACHE);
+  // "manual" so a redirect to /login isn't followed and saved as this page.
+  const { stored } = startLoad(cache, path, () =>
+    fetch(path, { redirect: "manual", signal }),
+  );
+  const ok = await stored.catch(() => false);
+  if (!ok) failed.add(path);
+  return ok;
+}
+
+async function saveIfMissing(path) {
+  if (!isAppPage(path)) return;
+  await jobs.get(path)?.done; // the page may be saving itself right now
+  if (!(await savedPage(await caches.open(CACHE), path))) await savePath(path);
+}
+
+// One page after another, so a restore with many decks doesn't flood the server.
+async function saveChanged({ paths, cardInDecks }) {
+  // Started together: these are what the user just changed.
+  const first = paths.map(savePath);
+  if (cardInDecks !== undefined) {
+    const cache = await caches.open(CACHE);
+    const saved = (await cache.keys()).map((key) => new URL(key.url).pathname);
+    for (const path of new Set(saved)) {
+      if (!path.startsWith(`${DECKS}/`) || paths.includes(path)) continue;
+      const html = await (await savedPage(cache, path))?.text();
+      if (html?.includes(cardInDecks)) await savePath(path);
+    }
+  }
+  await Promise.all(first);
+}
+
+function forget(path) {
+  const job = jobs.get(path);
+  if (job) job.again = false;
+  // Numbered like a load, so one that started earlier can't bring the page back.
+  const id = ++lastLoad;
+  return caches.open(CACHE).then((cache) => removeCopies(cache, path, id));
+}
+
+async function retryFailed() {
+  for (const path of [...failed]) await savePath(path);
+}
+
+// ─── Scripts, styles and fonts ──────────────────────────────────────────────
+
+// Files needed by pages that are being saved, per load. No saved page mentions
+// them yet, so removeOldAssets has to be told.
+const inUse = new Map();
+// Set when a file was added, which is when an older one may no longer be needed.
+let staticAdded = false;
+
+function assetsOf(html) {
+  return [
+    ...new Set(html.match(/\/_next\/static\/[\w./~-]+\.(?:js|css|woff2)/g)),
+  ];
+}
+
+// Returns whether all of them are stored. Looks in every cache, because older
+// versions kept these files in CACHE.
+async function saveAssets(paths) {
+  const cache = await caches.open(STATIC);
+  const results = await Promise.all(
+    paths.map(async (path) => {
+      if (await cache.match(path)) return true;
+      const res = (await caches.match(path)) ?? (await fetch(path));
+      if (!res.ok) return false;
+      await cache.put(path, res);
+      staticAdded = true;
+      return true;
+    }),
+  );
+  return results.every(Boolean);
+}
+
+// Deletes the files of earlier deployments that no saved page mentions. A file can
+// also be named by another one (a font by its stylesheet), without its folder.
+async function removeOldAssets() {
+  if (!staticAdded) return;
+  staticAdded = false;
+  const files = [];
+  const texts = [];
+  // Opened again on purpose: a load that started before /login deleted the cache
+  // still holds the deleted one, which doesn't list the next user's pages.
+  for (const c of [await caches.open(STATIC), await caches.open(CACHE)]) {
+    for (const key of await c.keys()) {
+      const { pathname } = new URL(key.url);
+      if (pathname.startsWith(STATIC_PATH)) files.push({ c, key, pathname });
+      else {
+        const res = await c.match(key);
+        if (res?.headers.get("Content-Type")?.startsWith("text/")) {
+          texts.push(await res.text());
+        }
+      }
+    }
+  }
+  let left = files;
+  let search = [...texts, ...[...inUse.values()].flat()];
+  while (search.length > 0 && left.length > 0) {
+    const found = left.filter(({ pathname }) => {
+      const name = pathname.slice(pathname.lastIndexOf("/") + 1);
+      return search.some((text) => text.includes(name));
+    });
+    left = left.filter((f) => !found.includes(f));
+    search = await Promise.all(found.map(readText));
+  }
+  for (const { c, key } of left) await c.delete(key);
+}
+
+async function readText({ c, key, pathname }) {
+  if (!/\.(js|css)$/.test(pathname)) return "";
+  return (await (await c.match(key))?.text()) ?? "";
 }

@@ -4,6 +4,7 @@ const BASE = "https://db.ygoprodeck.com/api/v7";
 // (the deck page waits for prices before it can show anything).
 const FETCH_TIMEOUT_MS = 8000;
 
+/** The parts of the API's card that the app reads. `cards.raw` keeps all of it. */
 export interface YgoCard {
   id: number; // passcode
   name: string;
@@ -17,33 +18,22 @@ export interface YgoCard {
   linkval?: number; // Link monsters only
   archetype?: string;
   card_images: Array<{
-    id: number;
     image_url: string;
-    image_url_small: string;
   }>;
   card_sets?: Array<{
     set_name: string;
-    set_code: string;
     set_rarity?: string;
-    set_price?: string;
   }>;
   card_prices?: Array<{
     tcgplayer_price: string;
-    cardmarket_price: string;
-    coolstuffinc_price: string;
-    ebay_price: string;
-    amazon_price: string;
   }>;
   banlist_info?: {
     ban_tcg?: string;
-    ban_ocg?: string;
-    ban_goat?: string;
   };
 }
 
 interface YgoSearchResponse {
   data?: YgoCard[];
-  error?: string;
 }
 
 export interface YgoSearchFilters {

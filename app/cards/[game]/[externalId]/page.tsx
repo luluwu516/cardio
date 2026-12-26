@@ -35,6 +35,7 @@ interface CardDetail {
   internal_id: string | null;
   game: Game;
   external_id: string;
+  /** The official name (lib/cards/aliases.ts), which TCGPlayer uses too. */
   name: string;
   type: string | null;
   description: string | null;
@@ -51,15 +52,11 @@ interface CardDetail {
   /** Link monsters only; they have no level. */
   link: number | null;
   archetype: string | null;
-  legalities: Record<string, string> | null;
-  tcgplayer_url: string | null;
-  scryfall_uri: string | null;
   set_name: string | null;
   set_query: string | null;
   /** Available variants for this card — rarities for YGO, finishes for MTG. */
   variants: string[];
 }
-
 
 async function loadFromCards(
   supabase: Supabase,
@@ -80,14 +77,11 @@ async function loadFromCards(
   const setInfo = pickSetInfo(game, raw);
   const variants =
     game === "YGO" ? ygoVariantsFromRaw(raw) : mtgVariantsFromRaw(raw);
-  // Use the official name for both the heading and the TCGPlayer search link —
-  // TCGPlayer indexes the official name, not the upstream's outdated one.
-  const displayName = applyAlias(game, data.external_id, data.name);
   return {
     internal_id: data.id,
     game,
     external_id: data.external_id,
-    name: displayName,
+    name: applyAlias(game, data.external_id, data.name),
     type: data.type,
     description: data.description,
     image_url: data.image_url,
@@ -97,13 +91,6 @@ async function loadFromCards(
     ...pickYgoStats(raw),
     archetype:
       typeof raw.archetype === "string" ? (raw.archetype as string) : null,
-    legalities:
-      raw.legalities && typeof raw.legalities === "object"
-        ? (raw.legalities as Record<string, string>)
-        : null,
-    tcgplayer_url: tcgPlayerSearchUrl(game, displayName),
-    scryfall_uri:
-      typeof raw.scryfall_uri === "string" ? (raw.scryfall_uri as string) : null,
     ...setInfo,
     variants,
   };
@@ -116,14 +103,13 @@ async function loadFromExternal(
   if (game === "MTG") {
     const c = await getScryfallById(externalId);
     if (!c) return null;
-    const displayName = applyAlias("MTG", c.id, c.name);
     // The same values the card gets once it is cached.
     const row = mtgRow(c);
     return {
       internal_id: null,
       game,
       external_id: c.id,
-      name: displayName,
+      name: applyAlias("MTG", c.id, c.name),
       type: row.type,
       description: row.description,
       image_url: row.image_url,
@@ -132,9 +118,6 @@ async function loadFromExternal(
       attribute: null,
       ...pickYgoStats(null),
       archetype: null,
-      legalities: c.legalities ?? null,
-      tcgplayer_url: tcgPlayerSearchUrl("MTG", displayName),
-      scryfall_uri: null,
       set_name: c.set_name ?? c.set ?? null,
       set_query: c.set ?? null,
       variants: mtgVariantsFromRaw(c),
@@ -142,12 +125,11 @@ async function loadFromExternal(
   }
   const c = await getYgoById(externalId);
   if (!c) return null;
-  const displayName = applyAlias("YGO", String(c.id), decodeEntities(c.name));
   return {
     internal_id: null,
     game,
     external_id: String(c.id),
-    name: displayName,
+    name: applyAlias("YGO", String(c.id), decodeEntities(c.name)),
     type: c.type,
     description: c.desc,
     image_url: ygoImage(c),
@@ -156,9 +138,6 @@ async function loadFromExternal(
     attribute: c.attribute ?? null,
     ...pickYgoStats(c),
     archetype: c.archetype ?? null,
-    legalities: null,
-    tcgplayer_url: tcgPlayerSearchUrl("YGO", displayName),
-    scryfall_uri: null,
     ...pickSetInfo("YGO", c),
     variants: ygoVariantsFromRaw(c),
   };
@@ -375,16 +354,14 @@ export default async function CardDetailPage({
         autoOpen={autoOpen}
       />
 
-      {detail.tcgplayer_url ? (
-        <a
-          href={detail.tcgplayer_url}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="mt-3 inline-block text-sm text-zinc-500 underline hover:text-zinc-900 dark:hover:text-zinc-100"
-        >
-          View on TCGPlayer ↗
-        </a>
-      ) : null}
+      <a
+        href={tcgPlayerSearchUrl(detail.game, detail.name)}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="mt-3 inline-block text-sm text-zinc-500 underline hover:text-zinc-900 dark:hover:text-zinc-100"
+      >
+        View on TCGPlayer ↗
+      </a>
     </PageContent>
   );
 }

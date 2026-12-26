@@ -19,7 +19,6 @@ interface RawJoin {
   variant: string;
   created_at: string;
   card: {
-    id: string;
     game: "YGO" | "MTG";
     external_id: string;
     name: string;
@@ -47,7 +46,7 @@ const BEFORE_FIRST_ID = "00000000-0000-0000-0000-000000000000";
 // single heaviest cost here. Those columns are filled at insert time from the
 // same rawFields helpers (see lib/cards/upsert.ts + schema.sql backfill).
 const SELECT_COLS =
-  "id, quantity, variant, created_at, card:cards(id, game, external_id, name, type, image_url, description, attribute, set_name, race, level, colors)";
+  "id, quantity, variant, created_at, card:cards(game, external_id, name, type, image_url, description, attribute, set_name, race, level, colors)";
 
 export default async function CollectionPage({
   searchParams,
@@ -94,7 +93,6 @@ export default async function CollectionPage({
       created_at: r.created_at,
       card: r.card
         ? {
-            id: r.card.id,
             game: r.card.game,
             external_id: r.card.external_id,
             name: applyAlias(r.card.game, r.card.external_id, r.card.name),

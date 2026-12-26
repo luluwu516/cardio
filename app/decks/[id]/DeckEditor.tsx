@@ -33,7 +33,6 @@ export interface DeckCardDisplay {
   externalId: string;
   game: Game;
   name: string;
-  type: string | null;
   /** Set/printing the card comes from — shown in Store mode so the user can
    *  tell the clerk which set to pull. MTG: the specific printing; YGO: the
    *  card's first listed set. Null when the payload carries no set info. */

@@ -18,10 +18,7 @@ interface Deck {
   id: string;
   name: string;
   game: Game;
-  format: string | null;
   is_wishlist: boolean;
-  created_at: string;
-  updated_at: string;
 }
 
 interface JoinedDeckCard {
@@ -32,7 +29,6 @@ interface JoinedDeckCard {
     id: string;
     external_id: string;
     name: string;
-    type: string | null;
     image_url: string | null;
     game: Game;
     set_name: string | null;
@@ -140,7 +136,7 @@ export default async function DeckEditorPage({
   // Round-trip 1: just the deck row — everything else fans out from its id/game.
   const { data: deckRow, error: deckError } = await supabase
     .from("decks")
-    .select("id, name, game, format, is_wishlist, created_at, updated_at")
+    .select("id, name, game, is_wishlist")
     .eq("id", id)
     .maybeSingle();
   // 22P02: the id in the URL isn't a UUID, so no such deck can exist.
@@ -163,7 +159,7 @@ export default async function DeckEditorPage({
   const { data: rawDeckCards, error: cardsError } = await supabase
     .from("deck_cards")
     .select(
-      "quantity, board, note, card:cards!inner(id, external_id, name, type, image_url, game, set_name, raw, user_cards(quantity))",
+      "quantity, board, note, card:cards!inner(id, external_id, name, image_url, game, set_name, raw, user_cards(quantity))",
     )
     .eq("deck_id", deck.id);
   if (cardsError) return <DeckLoadError error={cardsError} />;
@@ -210,7 +206,6 @@ export default async function DeckEditorPage({
       externalId: c.external_id,
       game: c.game,
       name: applyAlias(c.game, c.external_id, c.name),
-      type: c.type,
       setName: c.set_name,
       image_url: c.image_url,
       inDeck: dc.quantity,

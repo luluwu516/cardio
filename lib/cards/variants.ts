@@ -31,11 +31,19 @@ export const YGO_RARITY_ORDER = [
 
 // Values YGOPRODeck has been observed to stuff into `set_rarity` that are not
 // rarities at all (matched case-insensitively after trimming). e.g. Dragunity
-// Falchion's only printing reports a rarity of "New".
-const YGO_RARITY_JUNK = new Set(["new"]);
+// Falchion's only printing reports a rarity of "New". Cards stored under one of
+// these before it was listed here keep it: the card page adds owned variants back.
+const YGO_RARITY_JUNK = new Set([
+  "new",
+  "reprint",
+  "new artwork",
+  "european & oceanian debut",
+  "force-smw",
+]);
 
 function rarityKey(s: string): string {
-  return s.toLowerCase().replace(/\s+/g, " ").trim();
+  // Phone keyboards type ’ for the ' in "Collector's Rare".
+  return s.toLowerCase().replace(/’/g, "'").replace(/\s+/g, " ").trim();
 }
 
 // Canonical lookup keyed by the normalized form so casing / spacing variants
@@ -58,6 +66,20 @@ function normalizeYgoRarity(raw: string | undefined | null): string | null {
   // Every real rarity name has at least one letter; drop stray numerics etc.
   if (!/[A-Za-z]/.test(trimmed)) return null;
   return YGO_RARITY_BY_KEY.get(key) ?? trimmed;
+}
+
+/** The variant a typed rarity stands for, or null when it isn't a rarity. A
+ *  known rarity always gets its official name, even if the user owns the card
+ *  under another spelling, so they can move those copies over. An unknown one
+ *  joins the spelling already on the page. */
+export function resolveTypedRarity(
+  typed: string,
+  shown: readonly string[],
+): string | null {
+  const name = normalizeYgoRarity(typed);
+  if (!name || YGO_RARITY_ORDER.includes(name) || shown.includes(name)) return name;
+  const key = rarityKey(name);
+  return shown.find((v) => rarityKey(v) === key) ?? name;
 }
 
 const MTG_FINISH_ORDER = ["nonfoil", "foil", "etched"];

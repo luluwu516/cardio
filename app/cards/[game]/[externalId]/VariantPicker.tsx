@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 
 import { callAction } from "@/lib/actionResult";
 import type { Game } from "@/lib/cards/types";
-import { YGO_RARITY_ORDER } from "@/lib/cards/variants";
+import { resolveTypedRarity, YGO_RARITY_ORDER } from "@/lib/cards/variants";
 import { useQuantityEdits } from "@/lib/useQuantityEdits";
 import { QuantityProblems } from "@/components/QuantityProblems";
 import { applyDelta } from "@/app/search/actions";
@@ -44,6 +44,7 @@ export function VariantPicker({
   const [customVariants, setCustomVariants] = useState<string[]>([]);
   const [addChoice, setAddChoice] = useState<string>("");
   const [customText, setCustomText] = useState<string>("");
+  const [customError, setCustomError] = useState<string | null>(null);
   // Dedupe: after a Confirm the server revalidation can fold a freshly-added
   // custom rarity back into `variants`, while `customVariants` still holds it —
   // without this the rarity would render twice (and collide on the React key).
@@ -56,8 +57,13 @@ export function VariantPicker({
   );
 
   function addVariant() {
-    const name = (addChoice === OTHER ? customText : addChoice).trim();
-    if (!name) return;
+    const typed = (addChoice === OTHER ? customText : addChoice).trim();
+    if (!typed) return;
+    const name = resolveTypedRarity(typed, allVariants);
+    if (!name) {
+      setCustomError(`“${typed}” isn't a rarity. Enter the rarity's name.`);
+      return;
+    }
     if (!allVariants.includes(name)) {
       setCustomVariants((v) => [...v, name]);
     }
@@ -152,7 +158,10 @@ export function VariantPicker({
             <li className="flex flex-wrap items-center gap-2 border-t border-zinc-200 pt-3 dark:border-zinc-800">
               <select
                 value={addChoice}
-                onChange={(e) => setAddChoice(e.target.value)}
+                onChange={(e) => {
+                  setAddChoice(e.target.value);
+                  setCustomError(null);
+                }}
                 aria-label="Rarity to add"
                 className="h-8 rounded-md border border-zinc-300 bg-white px-2 text-sm dark:border-zinc-700 dark:bg-zinc-900"
               >
@@ -168,9 +177,13 @@ export function VariantPicker({
                 <input
                   type="text"
                   value={customText}
-                  onChange={(e) => setCustomText(e.target.value)}
+                  onChange={(e) => {
+                    setCustomText(e.target.value);
+                    setCustomError(null);
+                  }}
                   placeholder="Rarity name"
                   aria-label="Custom rarity name"
+                  aria-invalid={!!customError}
                   className="h-8 min-w-0 flex-1 rounded-md border border-zinc-300 bg-white px-2 text-sm dark:border-zinc-700 dark:bg-zinc-900"
                 />
               ) : null}
@@ -185,6 +198,14 @@ export function VariantPicker({
               >
                 Add
               </button>
+              {customError ? (
+                <p
+                  role="alert"
+                  className="basis-full text-xs text-red-600 dark:text-red-400"
+                >
+                  {customError}
+                </p>
+              ) : null}
             </li>
           ) : null}
         </ul>

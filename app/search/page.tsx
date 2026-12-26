@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 
 import {
@@ -142,7 +142,6 @@ function commit(game: Game, query: string, filters: SearchFilters): Committed {
 }
 
 function SearchInner() {
-  const router = useRouter();
   const searchParams = useSearchParams();
   const online = useOnlineStatus();
 
@@ -177,11 +176,16 @@ function SearchInner() {
   );
   const hasFiltersDraft = hasAnyFilter(filtersForGame(filters, game));
 
-  // Mirror committed state → URL. No debounce: commits are user-driven, so
-  // each commit should produce exactly one URL entry.
+  // Mirror committed state → URL, so Back and a reload repeat the search. Not
+  // with router.replace: this also runs when the page opens, and that would ask
+  // the server for the page again. When such a request fails, Next reloads the
+  // whole page, which then asks again: offline it never stopped.
   useEffect(() => {
-    router.replace(pageUrl, { scroll: false });
-  }, [pageUrl, router]);
+    const { pathname, search } = window.location;
+    if (pathname + search !== pageUrl) {
+      window.history.replaceState(null, "", pageUrl);
+    }
+  }, [pageUrl]);
 
   function handleGameChange(g: Game) {
     if (g === game) return;

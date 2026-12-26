@@ -6,6 +6,7 @@ import { useMemo, useState, useTransition } from "react";
 import { SubmitButton } from "@/components/SubmitButton";
 import { callAction, LostReplyError } from "@/lib/actionResult";
 import { DECK_NAME_MAX, DELETE_LOST_MESSAGE } from "@/lib/cards/deck";
+import { savedCopiesChanged, savedCopyDeleted } from "@/lib/savedCopies";
 import { useDrafts } from "@/lib/useDrafts";
 import { deleteDeck, renameDeck } from "../actions";
 
@@ -23,9 +24,10 @@ export function RenameDeckForm({
   isWishlist: boolean;
 }) {
   const stored = useMemo(() => new Map([[id, name]]), [id, name]);
-  const names = useDrafts(stored, (deckId, text) =>
-    callAction(renameDeck, deckId, text),
-  );
+  const names = useDrafts(stored, async (deckId, text) => {
+    await callAction(renameDeck, deckId, text);
+    savedCopiesChanged([`/decks/${deckId}`, "/decks"]);
+  });
   const { text, saving, error } = names.view(id);
 
   return (
@@ -84,6 +86,8 @@ export function DeleteDeckForm({
         );
         return;
       }
+      savedCopyDeleted(`/decks/${id}`);
+      savedCopiesChanged(["/decks"]);
       router.push("/decks");
       // Drops saved copies of the list that still show the deck.
       router.refresh();

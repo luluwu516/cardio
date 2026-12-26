@@ -7,7 +7,6 @@ import { LoadError } from "@/components/LoadError";
 import { SavedCopyNotice } from "@/components/SavedCopyNotice";
 import { CollectionHeading } from "./CollectionHeading";
 import { CollectionList } from "./CollectionList";
-import { SaveForOffline } from "./SaveForOffline";
 import type { CollectionRow } from "./types";
 
 interface RawJoin {
@@ -110,7 +109,6 @@ export default async function CollectionPage() {
         <CollectionHeading />
       </div>
 
-      {error ? null : <SaveForOffline />}
       {error ? (
         <LoadError>{error.message}</LoadError>
       ) : (

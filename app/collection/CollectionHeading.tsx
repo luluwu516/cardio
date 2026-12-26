@@ -12,6 +12,7 @@ import {
   rowsFromCsv,
   skippedText,
 } from "@/lib/backup";
+import { ALL_DECKS, savedCopiesChanged } from "@/lib/savedCopies";
 import { useOnlineStatus } from "@/lib/useOnlineStatus";
 import { importCollectionBackup } from "./actions";
 
@@ -82,7 +83,10 @@ export function CollectionHeading() {
     } finally {
       setBusy(false);
       // Also after a failure: the batches before it are already saved.
-      if (rowsInFile > 0) router.refresh();
+      if (rowsInFile > 0) {
+        savedCopiesChanged(["/collection", "/decks"], ALL_DECKS);
+        router.refresh();
+      }
     }
   }
 

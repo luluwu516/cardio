@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 import { callAction } from "@/lib/actionResult";
 import type { Game } from "@/lib/cards/types";
 import { resolveTypedRarity, YGO_RARITY_ORDER } from "@/lib/cards/variants";
+import { cardPath, savedCopiesChanged } from "@/lib/savedCopies";
 import { useQuantityEdits } from "@/lib/useQuantityEdits";
 import { QuantityProblems } from "@/components/QuantityProblems";
 import { applyDelta } from "@/app/search/actions";
@@ -135,9 +136,20 @@ export function VariantPicker({
                   </button>
                   <button
                     onClick={() =>
-                      edits.confirm(variant, (change) =>
-                        callAction(applyDelta, game, externalId, variant, change),
-                      )
+                      edits.confirm(variant, async (change) => {
+                        const outcome = await callAction(
+                          applyDelta,
+                          game,
+                          externalId,
+                          variant,
+                          change,
+                        );
+                        savedCopiesChanged(
+                          ["/collection", cardPath(game, externalId)],
+                          externalId,
+                        );
+                        return outcome;
+                      })
                     }
                     disabled={!dirty || saving}
                     className="ml-1 rounded-md bg-zinc-900 px-3 py-1 text-xs font-medium text-white hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-white dark:text-black dark:hover:bg-zinc-200"

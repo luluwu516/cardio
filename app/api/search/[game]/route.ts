@@ -21,6 +21,8 @@ import {
   type Game,
   type SearchHit,
 } from "@/lib/cards/types";
+import { decodeEntities } from "@/lib/cards/entities";
+import { mtgPrice, ygoPrice } from "@/lib/cards/price";
 import { loadFailed } from "@/lib/dbError";
 import { straightQuotes } from "@/lib/straightQuotes";
 import { authErrorResponse } from "@/lib/supabase/auth";
@@ -50,7 +52,7 @@ function readYgoFilters(p: URLSearchParams): YgoSearchFilters {
     atkMax: intParam(p.get("atkMax")),
     defMin: intParam(p.get("defMin")),
     defMax: intParam(p.get("defMax")),
-    set: p.get("set") ?? undefined,
+    set: textParam(p.get("set")),
     desc: textParam(p.get("desc")),
     sort: p.get("sort") ?? undefined,
     dir: dirParam(p.get("dir")),
@@ -67,7 +69,7 @@ function readMtgFilters(p: URLSearchParams): MtgSearchFilters {
     powerMax: intParam(p.get("powerMax")),
     toughMin: intParam(p.get("toughMin")),
     toughMax: intParam(p.get("toughMax")),
-    set: p.get("set") ?? undefined,
+    set: textParam(p.get("set")),
     desc: textParam(p.get("desc")),
     sort: p.get("sort") ?? undefined,
     dir: dirParam(p.get("dir")),
@@ -88,6 +90,7 @@ function mtgHit(c: ScryfallCard): SearchHit {
     type: c.type_line ?? "",
     image_url: scryfallImage(c),
     owned: 0,
+    price: mtgPrice(c),
   };
 }
 
@@ -95,10 +98,11 @@ function ygoHit(c: YgoCard): SearchHit {
   return {
     game: "YGO",
     external_id: String(c.id),
-    name: c.name,
+    name: decodeEntities(c.name),
     type: c.type,
     image_url: ygoImage(c),
     owned: 0,
+    price: ygoPrice(c),
   };
 }
 

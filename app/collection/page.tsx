@@ -5,6 +5,7 @@ import { compareText } from "@/lib/compareText";
 import { renderTime } from "@/lib/renderTime";
 import { createClient } from "@/lib/supabase/server";
 import { applyAlias } from "@/lib/cards/aliases";
+import { shownLevel } from "@/lib/cards/rawFields";
 import { LoadError } from "@/components/LoadError";
 import { PageContent } from "@/components/PageContent";
 import { SavedCopyNotice } from "@/components/SavedCopyNotice";
@@ -103,7 +104,7 @@ export default async function CollectionPage({
             description: r.card.description,
             attribute: r.card.attribute,
             race: r.card.race,
-            level: r.card.level,
+            level: shownLevel(r.card.type, r.card.level),
             colors: r.card.colors ?? [],
           }
         : null,

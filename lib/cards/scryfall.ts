@@ -38,6 +38,7 @@ export interface ScryfallCard {
   prices?: {
     usd?: string | null;
     usd_foil?: string | null;
+    usd_etched?: string | null;
     eur?: string | null;
   };
   purchase_uris?: {

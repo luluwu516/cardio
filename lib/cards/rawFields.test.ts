@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { mtgPrimaryType, pickMtgFields } from "./rawFields";
+import {
+  mtgPrimaryType,
+  pickMtgFields,
+  pickSetInfo,
+  pickYgoStats,
+  shownLevel,
+} from "./rawFields";
 
 // Shaped like Scryfall's replies: which fields sit on the card and which on its
 // faces differs per layout.
@@ -94,6 +100,35 @@ describe("pickMtgFields", () => {
     const none = { type: null, mana_cost: null, description: null, colors: [] };
     expect(pickMtgFields(null)).toEqual(none);
     expect(pickMtgFields({ card_faces: [null] })).toEqual(none);
+  });
+});
+
+describe("pickYgoStats", () => {
+  it.each([
+    ["a normal monster", { atk: 0, def: 2000, level: 4 }, { atk: "0", def: "2000", level: 4, link: null }],
+    ["? values", { atk: -1, def: -1, level: 12 }, { atk: "?", def: "?", level: 12, link: null }],
+    ["a Link monster sent with level 0", { atk: 2300, def: null, level: 0, linkval: 3 }, { atk: "2300", def: null, level: null, link: 3 }],
+    ["a Link monster sent without a level", { atk: 2300, def: null, level: null, linkval: 3 }, { atk: "2300", def: null, level: null, link: 3 }],
+    ["Number F0: Utopic Future", { atk: 0, def: 0, level: 0 }, { atk: "0", def: "0", level: 0, link: null }],
+    ["a Spell", {}, { atk: null, def: null, level: null, link: null }],
+  ])("reads %s", (_name, raw, expected) => {
+    expect(pickYgoStats(raw)).toEqual(expected);
+  });
+});
+
+describe("shownLevel", () => {
+  it("hides the 0 of Link monsters only", () => {
+    expect(shownLevel("Link Monster", 0)).toBeNull();
+    expect(shownLevel("XYZ Monster", 0)).toBe(0);
+    expect(shownLevel("Effect Monster", 4)).toBe(4);
+  });
+});
+
+describe("pickSetInfo", () => {
+  it("decodes a YGO set name, for the link too", () => {
+    const raw = { card_sets: [{ set_name: "Legendary 5D&apos;s Decks" }] };
+    const name = "Legendary 5D's Decks";
+    expect(pickSetInfo("YGO", raw)).toEqual({ set_name: name, set_query: name });
   });
 });
 

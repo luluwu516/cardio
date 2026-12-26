@@ -3,6 +3,7 @@
 // list, card detail, future filters) reaches for the same well-typed
 // accessors instead of re-implementing the same type-guard dance.
 
+import { decodeEntities } from "./entities";
 import type { Game } from "./types";
 
 export function pickSetName(game: Game, raw: unknown): string | null {
@@ -30,7 +31,7 @@ export function pickSetInfo(
   const first = sets[0];
   const name =
     first && typeof first.set_name === "string"
-      ? (first.set_name as string)
+      ? decodeEntities(first.set_name)
       : null;
   return { set_name: name, set_query: name };
 }
@@ -45,6 +46,31 @@ export function pickYgoLevel(raw: unknown): number | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
   return typeof r.level === "number" ? r.level : null;
+}
+
+/** The level to show or filter by. Link monsters have none, but the database holds
+ *  the 0 that YGOPRODeck sends for them. A few other monsters really are Level 0. */
+export function shownLevel(type: string | null, level: number | null) {
+  return type === "Link Monster" ? null : level;
+}
+
+/** A monster's numbers as printed on the card. YGOPRODeck sends -1 for "?". */
+export function pickYgoStats(raw: unknown): {
+  atk: string | null;
+  def: string | null;
+  level: number | null;
+  link: number | null;
+} {
+  const r = (raw ?? {}) as Record<string, unknown>;
+  const stat = (v: unknown) =>
+    typeof v !== "number" ? null : v < 0 ? "?" : String(v);
+  const link = typeof r.linkval === "number" && r.linkval > 0 ? r.linkval : null;
+  return {
+    atk: stat(r.atk),
+    def: stat(r.def),
+    level: link ? null : pickYgoLevel(raw),
+    link,
+  };
 }
 
 const WUBRG = ["W", "U", "B", "R", "G"];

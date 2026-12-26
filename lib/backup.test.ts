@@ -311,6 +311,17 @@ describe("cardFromRow", () => {
     ).toMatchObject({ type: "T", mana_cost: "{1}", description: "D" });
   });
 
+  it("decodes the names in an older backup, once", () => {
+    const names = (name: string, inRaw = name) => {
+      const raw = { name: inRaw, card_sets: [{ set_name: "Dawn &amp; Dusk" }] };
+      const card = cardFromRow({ ...row, name, raw })!;
+      return [card.name, card.set_name];
+    };
+    expect(names("Fallen &amp; Virtuous")).toEqual(["Fallen & Virtuous", "Dawn & Dusk"]);
+    // Backed up after the name was decoded: `raw` stays as it came.
+    expect(names("A &amp; B", "A &amp;amp; B")).toEqual(["A &amp; B", "Dawn & Dusk"]);
+  });
+
   it("leaves blank YGO columns blank", () => {
     expect(
       cardFromRow({ ...row, type: null, mana_cost: null, description: null, raw: { card_faces: faces } }),

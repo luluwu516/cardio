@@ -31,6 +31,9 @@
 --   * 2026-12-25 mtg-card-faces: backfilled type, mana_cost, description and
 --     colors of MTG cards that keep them in `card_faces`. No new columns; run it
 --     after deploying, because the old code keeps inserting incomplete rows.
+--   * 2026-12-25 decode-names: decoded names that YGOPRODeck sent HTML-encoded
+--     ("&amp;", "&#039;") in cards.name and cards.set_name. No new columns; run it
+--     after deploying, because the old code keeps inserting encoded names.
 -- For future changes to an existing DB, see supabase/migrations/README.md.
 
 -- ============================================================
@@ -67,13 +70,26 @@ alter table public.cards add column if not exists set_name text;
 alter table public.cards add column if not exists race     text;
 alter table public.cards add column if not exists level    int;
 alter table public.cards add column if not exists colors   text[];
+-- Same result as decodeEntities in lib/cards/entities.ts. &amp; must come last, or
+-- "&amp;quot;" would be decoded twice. Temporary: gone when the session ends.
+create or replace function pg_temp.decode_entities(t text)
+returns text language sql immutable as $$
+  select replace(replace(replace(replace(replace(replace(replace(t,
+    '&lt;', '<'),
+    '&gt;', '>'),
+    '&quot;', '"'),
+    '&apos;', ''''),
+    '&#039;', ''''),
+    '&#39;', ''''),
+    '&amp;', '&')
+$$;
 -- One-time backfill of the derived columns from `raw`. Idempotent (recomputes
 -- from the source-of-truth blob), so it's safe to re-run — it just rewrites the
 -- four columns for every row. Mirrors the JS extraction in lib/cards/rawFields.ts.
 update public.cards set
   set_name = case game
     when 'MTG' then coalesce(raw->>'set_name', raw->>'set')
-    when 'YGO' then raw->'card_sets'->0->>'set_name'
+    when 'YGO' then pg_temp.decode_entities(raw->'card_sets'->0->>'set_name')
   end,
   race = case when game = 'YGO' then raw->>'race' end,
   level = case
@@ -85,6 +101,12 @@ update public.cards set
       then array(select jsonb_array_elements_text(raw->'colors'))
   end
 where raw is not null;
+-- Only names still as YGOPRODeck sent them, so running this again never decodes a
+-- second layer. `raw` keeps the original.
+update public.cards set name = pg_temp.decode_entities(name)
+where game = 'YGO'
+  and name = raw->>'name'
+  and name <> pg_temp.decode_entities(name);
 -- Cards with two faces or halves: Scryfall keeps some fields in `card_faces`
 -- instead, and which ones depends on the layout. Must run after the statement
 -- above, which clears their colors. Colors of all faces together, in WUBRG order;

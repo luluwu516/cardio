@@ -8,6 +8,7 @@ import {
   type ScryfallCard,
 } from "./scryfall";
 import { getYgoById, ygoImage, type YgoCard } from "./ygoprodeck";
+import { decodeEntities } from "./entities";
 import {
   pickMtgFields,
   pickSetName,
@@ -58,7 +59,7 @@ export function ygoRow(c: YgoCard): CardRow {
   return {
     game: "YGO",
     external_id: String(c.id),
-    name: c.name,
+    name: decodeEntities(c.name),
     type: c.type ?? null,
     frame_type: c.frameType ?? null,
     description: c.desc ?? null,

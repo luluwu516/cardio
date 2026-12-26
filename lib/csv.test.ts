@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 
-import { csvEscape, parseCsv, safeFilename } from "./csv";
+import { csvEscape, parseCsv } from "./csv";
 
 describe("csvEscape", () => {
   it("leaves plain values unquoted", () => {
@@ -56,15 +56,5 @@ describe("parseCsv ↔ csvEscape round-trip", () => {
 
   it("preserves empty fields", () => {
     expect(parseCsv("a,,c")).toEqual([["a", "", "c"]]);
-  });
-});
-
-describe("safeFilename", () => {
-  it("slugifies and trims to a filesystem-safe fragment", () => {
-    expect(safeFilename("My Deck! (YGO)")).toBe("My-Deck-YGO");
-  });
-
-  it("falls back when nothing usable remains", () => {
-    expect(safeFilename("！！！", "deck")).toBe("deck");
   });
 });

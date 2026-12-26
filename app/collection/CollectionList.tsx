@@ -9,7 +9,7 @@ import type { Game } from "@/lib/cards/types";
 import { callAction } from "@/lib/actionResult";
 import { changeView, readView, viewUrl } from "@/lib/collectionView";
 import { compareText } from "@/lib/compareText";
-import { csvEscape, downloadBlob, ymd } from "@/lib/csv";
+import { csvEscape, downloadCsv, ymd } from "@/lib/csv";
 import { cardPath, savedCopiesChanged } from "@/lib/savedCopies";
 import { nameMatcher } from "@/lib/searchText";
 import { straightQuotes } from "@/lib/straightQuotes";
@@ -300,7 +300,7 @@ export function CollectionList({
     if (subset.length === 0) return;
     const csv = buildCollectionCsv(subset);
     const filename = `cardio-${game.toLowerCase()}-collection-${ymd(new Date())}.csv`;
-    downloadBlob(csv, filename, "text/csv;charset=utf-8");
+    downloadCsv(csv, filename);
   }
 
   // Full restore backup: fetches the complete card data (incl. raw) server-side
@@ -314,11 +314,7 @@ export function CollectionList({
     setBackupMsg(null);
     try {
       const csv = await callAction(exportCollectionBackup);
-      downloadBlob(
-        csv,
-        `cardio-backup-${ymd(new Date())}.csv`,
-        "text/csv;charset=utf-8",
-      );
+      downloadCsv(csv, `cardio-backup-${ymd(new Date())}.csv`);
       // A download is near-invisible on mobile (it lands in Files), so confirm.
       setBackupMsg("Backup downloaded ✓");
       setTimeout(() => setBackupMsg(null), 4000);

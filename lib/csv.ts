@@ -15,17 +15,6 @@ export function ymd(d: Date): string {
   return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}`;
 }
 
-/** Slugify a user-supplied name into a filesystem-safe filename fragment. */
-export function safeFilename(name: string, fallback = "export"): string {
-  return (
-    name
-      .normalize("NFKD")
-      .replace(/[^A-Za-z0-9_-]+/g, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, 60) || fallback
-  );
-}
-
 // Parse CSV text into rows of fields (RFC-4180): handles quoted fields that
 // contain commas, escaped "" quotes, and newlines — needed because the backup
 // embeds each card's `raw` JSON in a single field. Tolerates both \n and \r\n.
@@ -80,9 +69,9 @@ export function parseCsv(text: string): string[][] {
   return rows;
 }
 
-/** Trigger a browser download of in-memory content. Client-only (uses DOM). */
-export function downloadBlob(content: string, filename: string, mime: string) {
-  const blob = new Blob([content], { type: mime });
+/** Trigger a browser download of a CSV. Client-only (uses DOM). */
+export function downloadCsv(content: string, filename: string) {
+  const blob = new Blob([content], { type: "text/csv;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;

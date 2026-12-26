@@ -1,9 +1,9 @@
 "use client";
 
-import { usePathname, useRouter } from "next/navigation";
-import { useState, useSyncExternalStore, useTransition } from "react";
+import { useSyncExternalStore } from "react";
 
 import { useOnlineStatus } from "@/lib/useOnlineStatus";
+import { useReloadPage } from "@/lib/useReloadPage";
 
 const neverChanges = () => () => {};
 
@@ -14,9 +14,6 @@ const savedCopy =
     ? null
     : (document.querySelector<HTMLMetaElement>('meta[name="cardio-saved-copy"]')
         ?.content ?? null);
-
-// Longer than the worker needs on a weak signal, in case it was stopped.
-const RELOAD_TIMEOUT_MS = 90_000;
 
 /**
  * Says that the page on the screen is a saved copy, and from when. Every page
@@ -44,24 +41,8 @@ export function SavedCopyNotice({ renderedAt }: { renderedAt: number }) {
 
 // Only ever rendered in the browser, which knows the user's language and time zone.
 function Notice({ renderedAt }: { renderedAt: number }) {
-  const router = useRouter();
-  const pathname = usePathname();
   const online = useOnlineStatus();
-  const [loading, setLoading] = useState(false);
-  const [refreshing, startTransition] = useTransition();
-  const [failed, setFailed] = useState(false);
-  const busy = loading || refreshing;
-
-  async function reload() {
-    setLoading(true);
-    setFailed(false);
-    // Not a plain page reload: that would drop quantities and notes that aren't
-    // saved yet. So does a refresh that fails, so first make sure it can work.
-    const ok = await downloadLatest(pathname);
-    setLoading(false);
-    if (ok) startTransition(() => router.refresh());
-    else setFailed(true);
-  }
+  const { reload, busy, failed } = useReloadPage();
 
   return (
     <div className="mb-4 flex items-center justify-between gap-3 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
@@ -83,16 +64,4 @@ function Notice({ renderedAt }: { renderedAt: number }) {
       </button>
     </div>
   );
-}
-
-/** Asks the worker to download the page. Resolves to whether it is up to date. */
-function downloadLatest(path: string): Promise<boolean> {
-  return new Promise((resolve) => {
-    const worker = navigator.serviceWorker?.controller;
-    if (!worker) return resolve(true); // nothing in the way of a normal refresh
-    const { port1, port2 } = new MessageChannel();
-    port1.onmessage = (e) => resolve(e.data === true);
-    setTimeout(resolve, RELOAD_TIMEOUT_MS, false);
-    worker.postMessage({ type: "reload", path }, [port2]);
-  });
 }

@@ -1,6 +1,8 @@
+import { loadFailed } from "@/lib/dbError";
 import { renderTime } from "@/lib/renderTime";
 import { createClient } from "@/lib/supabase/server";
 import { LoadError } from "@/components/LoadError";
+import { PageContent } from "@/components/PageContent";
 import { SavedCopyNotice } from "@/components/SavedCopyNotice";
 import { SubmitButton } from "@/components/SubmitButton";
 import { parseKindParam } from "@/lib/cards/deck";
@@ -24,7 +26,7 @@ export default async function DecksPage({
   const { error: actionError, game, kind } = await searchParams;
 
   return (
-    <main className="mx-auto w-full max-w-3xl px-4 pb-24 pt-6">
+    <PageContent failed={!!error} className="mx-auto w-full max-w-3xl px-4 pb-24 pt-6">
       <SavedCopyNotice renderedAt={renderTime()} />
       <h1 className="mb-4 text-2xl font-semibold tracking-tight">Decks</h1>
 
@@ -90,7 +92,7 @@ export default async function DecksPage({
       ) : null}
 
       {error ? (
-        <LoadError>{error.message}</LoadError>
+        <LoadError>{loadFailed("your decks", error)}</LoadError>
       ) : decks.length === 0 ? (
         <p className="rounded-lg border border-dashed border-zinc-300 p-6 text-center text-sm text-zinc-500 dark:border-zinc-700">
           No decks yet — create your first deck above.
@@ -102,6 +104,6 @@ export default async function DecksPage({
           initialKind={parseKindParam(kind ?? null)}
         />
       )}
-    </main>
+    </PageContent>
   );
 }

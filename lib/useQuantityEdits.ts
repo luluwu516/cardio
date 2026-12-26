@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 
+import { LostReplyError } from "@/lib/actionResult";
 import {
   cancelMessage,
   CONFLICT_MESSAGE,
@@ -10,6 +11,7 @@ import {
   type QuantityEdit,
   type QuantityOutcome,
 } from "@/lib/quantity";
+import { usePageSaves } from "@/lib/usePageSaves";
 
 interface Entry {
   /** Shown with an error when the card itself isn't on the screen. */
@@ -44,7 +46,6 @@ export interface HiddenEdit {
  */
 export function useQuantityEdits(quantities: ReadonlyMap<string, number>) {
   const [entries, setEntries] = useState<Record<string, Entry>>({});
-  const [, startTransition] = useTransition();
 
   const [seen, setSeen] = useState(quantities);
   if (seen !== quantities) {
@@ -62,6 +63,13 @@ export function useQuantityEdits(quantities: ReadonlyMap<string, number>) {
       return next;
     });
   }
+
+  // `unsure`: the last try failed and the edit is still open.
+  const saves = usePageSaves(
+    Object.keys(entries).filter(
+      (key) => entries[key].saving || entries[key].edit?.unsure,
+    ),
+  );
 
   const current = (key: string) =>
     entries[key]?.known ?? quantities.get(key) ?? 0;
@@ -89,7 +97,9 @@ export function useQuantityEdits(quantities: ReadonlyMap<string, number>) {
     });
   }
 
-  function confirm(
+  // Not in a transition: React would then hold back every link until the reply
+  // arrives, and on a dead signal that takes minutes.
+  async function confirm(
     key: string,
     send: (change: QuantityChange) => Promise<QuantityOutcome>,
   ) {
@@ -98,26 +108,29 @@ export function useQuantityEdits(quantities: ReadonlyMap<string, number>) {
     if (!edit || entry.saving) return;
     const put = (e: Entry) => setEntries((prev) => ({ ...prev, [key]: e }));
     put({ ...entry, saving: true, error: null });
-    startTransition(async () => {
-      try {
-        const { expected, target } = edit;
-        const { saved, quantity } = await send({ expected, target });
-        put({
-          name: entry.name,
-          edit: null,
-          saving: false,
-          error: saved ? null : CONFLICT_MESSAGE,
-          known: quantity,
-        });
-      } catch (e) {
-        put({
-          ...entry,
-          edit: { ...edit, unsure: true },
-          saving: false,
-          error: (e as Error).message,
-        });
-      }
-    });
+    const { expected, target } = edit;
+    // Told apart from the state above, which is gone once the user leaves the page.
+    const save = saves.start(key, `${entry.name}: ${expected} → ${target}`);
+    try {
+      const { saved, quantity } = await send({ expected, target });
+      if (saved) save.saved();
+      else save.failed(CONFLICT_MESSAGE);
+      put({
+        name: entry.name,
+        edit: null,
+        saving: false,
+        error: saved ? null : CONFLICT_MESSAGE,
+        known: quantity,
+      });
+    } catch (e) {
+      save.failed(e instanceof LostReplyError ? null : (e as Error).message);
+      put({
+        ...entry,
+        edit: { ...edit, unsure: true },
+        saving: false,
+        error: (e as Error).message,
+      });
+    }
   }
 
   // The card was removed elsewhere, so its row, and the edit on it, are gone

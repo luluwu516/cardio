@@ -4,6 +4,7 @@ import "./globals.css";
 
 import { BottomTabBar } from "@/components/BottomTabBar";
 import { OfflineBanner } from "@/components/OfflineBanner";
+import { SaveNotices } from "@/components/SaveNotices";
 import { SaveForOffline } from "@/components/SaveForOffline";
 import { ServiceWorkerRegistrar } from "@/components/ServiceWorkerRegistrar";
 import { TopBar } from "@/components/TopBar";
@@ -56,6 +57,7 @@ export default function RootLayout({
         <OfflineBanner />
         <TopBar />
         {children}
+        <SaveNotices />
         <BottomTabBar />
       </body>
     </html>

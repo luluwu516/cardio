@@ -21,6 +21,7 @@ import {
   type Game,
   type SearchHit,
 } from "@/lib/cards/types";
+import { loadFailed } from "@/lib/dbError";
 import { straightQuotes } from "@/lib/straightQuotes";
 import { authErrorResponse } from "@/lib/supabase/auth";
 import { createClient } from "@/lib/supabase/server";
@@ -136,7 +137,7 @@ async function attachOwnedCounts(
     .eq("card.game", game)
     .in("card.external_id", externalIds);
   // Fail the search rather than show owned cards as "not owned".
-  if (error) throw new Error(error.message);
+  if (error) throw error;
 
   const owned = new Map<string, number>();
   for (const row of (data ?? []) as unknown as OwnedJoin[]) {
@@ -220,7 +221,9 @@ export async function GET(
     await attachOwnedCounts(supabase, user.id, game, results);
     return NextResponse.json({ results });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Unknown error";
-    return NextResponse.json({ error: message }, { status: 502 });
+    return NextResponse.json(
+      { error: loadFailed("the search results", err) },
+      { status: 502 },
+    );
   }
 }

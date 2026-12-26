@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 
 import { requireUser } from "@/lib/supabase/auth";
 import { defineAction, fail, type ActionResult } from "@/lib/actionResult";
+import { loadFailed, notSaved, saveFailed } from "@/lib/dbError";
 import { fetchCardRow } from "@/lib/cards/upsert";
 import {
   boardForCard,
@@ -58,9 +59,14 @@ export async function createDeck(formData: FormData) {
     .single();
   // Fail back to /decks with an inline message rather than throwing into the
   // full-page error boundary — a form submit shouldn't nuke the page.
-  if (error || !data) {
+  if (error) {
     redirect(
-      `/decks?error=${encodeURIComponent(error?.message ?? "Couldn't create deck")}`,
+      `/decks?error=${encodeURIComponent(
+        saveFailed(
+          error,
+          "It may already be created. Check the list below before trying again.",
+        ),
+      )}`,
     );
   }
 
@@ -81,7 +87,7 @@ export const renameDeck = defineAction(async (
     .update({ name })
     .eq("id", id)
     .eq("user_id", user.id);
-  if (error) return fail(error.message);
+  if (error) return fail(saveFailed(error));
 
   revalidatePath("/decks");
   revalidatePath(`/decks/${id}`);
@@ -112,7 +118,7 @@ export const changeDeckCardQuantity = defineAction(async (
     .eq("id", deckId)
     .eq("user_id", user.id)
     .maybeSingle();
-  if (deckError) return fail(deckError.message);
+  if (deckError) return fail(notSaved(deckError));
   if (!deck) return fail("Deck not found");
   if (deck.game !== game) return fail("Card game does not match deck game");
 
@@ -123,7 +129,7 @@ export const changeDeckCardQuantity = defineAction(async (
     .eq("game", game)
     .eq("external_id", externalId)
     .maybeSingle();
-  if (cardError) return fail(cardError.message);
+  if (cardError) return fail(notSaved(cardError));
   let cardId = existingCard?.id ?? null;
   let cardType: string | null = existingCard?.type ?? null;
 
@@ -139,7 +145,7 @@ export const changeDeckCardQuantity = defineAction(async (
     const { error } = await supabase
       .from("cards")
       .upsert(row, { onConflict: "game,external_id", ignoreDuplicates: true });
-    if (error) return fail(error.message);
+    if (error) return fail(notSaved(error));
     // Re-select the id: ignoreDuplicates returns nothing on the race where
     // another client inserted the same new card first.
     const { data: card, error: selError } = await supabase
@@ -148,7 +154,7 @@ export const changeDeckCardQuantity = defineAction(async (
       .eq("game", game)
       .eq("external_id", externalId)
       .single();
-    if (selError) return fail(selError.message);
+    if (selError) return fail(notSaved(selError));
     cardId = card.id;
     cardType = row.type;
   }
@@ -163,7 +169,7 @@ export const changeDeckCardQuantity = defineAction(async (
     .eq("deck_id", deckId)
     .eq("card_id", cardId)
     .maybeSingle();
-  if (existingError) return fail(existingError.message);
+  if (existingError) return fail(notSaved(existingError));
 
   const board: "main" | "extra" =
     (existing?.board as "main" | "extra" | undefined) ??
@@ -191,7 +197,7 @@ export const changeDeckCardQuantity = defineAction(async (
           .eq("board", board)
           .eq("quantity", expected)
           .select("card_id");
-  if (error && error.code !== UNIQUE_VIOLATION) return fail(error.message);
+  if (error && error.code !== UNIQUE_VIOLATION) return fail(saveFailed(error));
 
   let outcome: QuantityOutcome = { saved: true, quantity: target };
   if (written?.length) {
@@ -203,7 +209,7 @@ export const changeDeckCardQuantity = defineAction(async (
       .eq("deck_id", deckId)
       .eq("card_id", cardId)
       .maybeSingle();
-    if (readError) return fail(readError.message);
+    if (readError) return fail(loadFailed("the latest quantity", readError));
     outcome = outcomeWithoutWrite(target, row?.quantity);
   }
 
@@ -228,7 +234,7 @@ export const setWishlistNote = defineAction(async (
     .eq("id", deckId)
     .eq("user_id", user.id)
     .maybeSingle();
-  if (deckError) return fail(deckError.message);
+  if (deckError) return fail(notSaved(deckError));
   if (!deck) return fail("Deck not found");
 
   const trimmed = limitText(note, DECK_NOTE_MAX);
@@ -238,7 +244,7 @@ export const setWishlistNote = defineAction(async (
     .eq("deck_id", deckId)
     .eq("card_id", cardId)
     .select("card_id");
-  if (error) return fail(error.message);
+  if (error) return fail(saveFailed(error));
   if (written.length === 0) return fail("This card is no longer on the list.");
 
   await touchDeck(supabase, deckId);
@@ -271,7 +277,7 @@ async function missingCardsOf(
     .eq("id", sourceDeckId)
     .eq("user_id", userId)
     .maybeSingle();
-  if (error) return fail(error.message);
+  if (error) return fail(notSaved(error));
   if (!data) return fail("Deck not found");
 
   type Row = { card_id: string; quantity: number };
@@ -306,9 +312,7 @@ export const createWishlistFromDeck = defineAction(async (
     })
     .select("id")
     .single();
-  // An error without a code didn't come from the database: the reply was lost, so
-  // the write may have been saved.
-  if (wlError) return fail(wlError.code ? wlError.message : MAY_BE_SAVED_MESSAGE);
+  if (wlError) return fail(saveFailed(wlError, MAY_BE_SAVED_MESSAGE));
 
   const { error: insError } = await supabase.from("deck_cards").insert(
     src.missing.map((m) => ({
@@ -326,11 +330,12 @@ export const createWishlistFromDeck = defineAction(async (
       .eq("id", wl.id)
       .eq("user_id", user.id);
     // Deleted, so nothing was saved even if only the insert's reply was lost.
-    if (!delError) return fail(insError.message);
+    if (!delError) return fail(notSaved(insError));
+    const message = saveFailed(insError, MAY_BE_SAVED_MESSAGE);
     return fail(
       insError.code
-        ? `${insError.message}. An empty wishlist may be left behind.`
-        : MAY_BE_SAVED_MESSAGE,
+        ? `${message} An empty wishlist may be left behind.`
+        : message,
     );
   }
 
@@ -351,7 +356,7 @@ export const addMissingToWishlist = defineAction(async (
     .eq("id", targetWishlistId)
     .eq("user_id", user.id)
     .maybeSingle();
-  if (targetError) return fail(targetError.message);
+  if (targetError) return fail(notSaved(targetError));
   if (!target || !target.is_wishlist) return fail("Wishlist not found");
 
   const result = await missingCardsOf(supabase, user.id, sourceDeckId);
@@ -361,7 +366,7 @@ export const addMissingToWishlist = defineAction(async (
     p_deck: targetWishlistId,
     p_cards: result.data.missing,
   });
-  if (error) return fail(error.code ? error.message : MAY_BE_SAVED_MESSAGE);
+  if (error) return fail(saveFailed(error, MAY_BE_SAVED_MESSAGE));
 
   await touchDeck(supabase, targetWishlistId);
   revalidatePath(`/decks/${targetWishlistId}`);
@@ -379,7 +384,9 @@ export const deleteDeck = defineAction(async (
     .delete()
     .eq("id", id)
     .eq("user_id", user.id);
-  // Without a code the reply was lost, so the deck may be deleted.
-  if (error) return fail(error.code ? error.message : DELETE_LOST_MESSAGE);
+  if (error) {
+    const message = saveFailed(error, DELETE_LOST_MESSAGE);
+    return fail(error.code ? "Couldn't delete it. Please try again." : message);
+  }
   return { ok: true, data: null };
 });

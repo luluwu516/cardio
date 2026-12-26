@@ -284,6 +284,40 @@ describe("weak signal", () => {
   });
 });
 
+describe("a page whose query failed", () => {
+  const failed = page("<p data-offline-skip>Couldn't load your decks.</p>");
+  const link = { "Next-Url": "/collection" };
+
+  it("is replaced by the saved copy, which stays", async () => {
+    await sw.save("/decks", page("old"));
+    sw.net.answer = () => html(failed);
+    expect(await (await sw.open("/decks")).text()).toContain("old");
+    await sw.idle();
+    expect(await sw.saved("/decks")).toContain("old");
+  });
+
+  it("is shown when there is no copy", async () => {
+    sw.net.answer = () => html(failed);
+    expect(await (await sw.open("/decks")).text()).toContain("Couldn't load");
+  });
+
+  it("makes a link load the saved page, without calling the signal weak", async () => {
+    await sw.save("/decks", page("old"));
+    sw.net.answer = () => new Response('["$","p",null,{"data-offline-skip":true}]');
+    expect((await sw.tapLink("/decks", link))!.type).toBe("error");
+    // The next page still gets its time to load.
+    sw.net.answer = () => html(page("new"));
+    expect(await (await sw.open("/decks")).text()).toContain("new");
+  });
+
+  it("reaches Next when there is no copy, or when the page refreshes itself", async () => {
+    sw.net.answer = () => new Response("data-offline-skip");
+    expect((await sw.tapLink("/decks", link))!.status).toBe(200);
+    await sw.save("/decks", page("old"));
+    expect((await sw.tapLink("/decks"))!.status).toBe(200);
+  });
+});
+
 describe("saved copies", () => {
   it("saves a page opened by a link, but not the page data", async () => {
     sw.net.answer = () => html(page("deck"));

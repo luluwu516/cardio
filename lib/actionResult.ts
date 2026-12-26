@@ -10,6 +10,9 @@ export type ActionResult<T = null> =
   | { ok: true; data: T }
   | { ok: false; error: string };
 
+export const UNREACHABLE_MESSAGE =
+  "Couldn't reach cardIO. Check your connection and try again.";
+
 const UNKNOWN_ERROR = "Something went wrong on the server. Please try again.";
 
 // Supabase's message can be empty, and the UI shows nothing for an empty error.
@@ -37,6 +40,10 @@ export function defineAction<Args extends unknown[], T>(
 /** Thrown when no usable reply came back, so the action may still have saved. */
 export class LostReplyError extends Error {}
 
+let answered = 0;
+/** How many calls have got their result (lib/pageRefresh.ts). */
+export const answeredCalls = () => answered;
+
 /** Runs an action from client code. Returns its data, or throws an Error whose
  *  message can be shown to the user. */
 export async function callAction<Args extends unknown[], T>(
@@ -49,6 +56,7 @@ export async function callAction<Args extends unknown[], T>(
   } catch (e) {
     throw thrownError(e);
   }
+  answered += 1;
   if (!result.ok) throw new Error(result.error);
   return result.data;
 }
@@ -59,9 +67,7 @@ function thrownError(e: unknown): Error {
   // Browsers reject a failed fetch with a TypeError ("Failed to fetch" in
   // Chrome, "Load failed" in Safari).
   if (e instanceof TypeError) {
-    return new LostReplyError(
-      "Couldn't reach cardIO. Check your connection and try again.",
-    );
+    return new LostReplyError(UNREACHABLE_MESSAGE);
   }
   // The page was opened before the latest deployment. Checked by name because
   // Next's own helper can't be imported in a file the server also uses.

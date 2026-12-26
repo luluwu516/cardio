@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 
 import { requireUser } from "@/lib/supabase/auth";
 import { defineAction, fail, type ActionResult } from "@/lib/actionResult";
+import { loadFailed, notSaved, saveFailed } from "@/lib/dbError";
 import { fetchCardRow } from "@/lib/cards/upsert";
 import type { Game } from "@/lib/cards/types";
 import {
@@ -43,7 +44,7 @@ export const applyDelta = defineAction(async (
     .eq("game", game)
     .eq("external_id", externalId)
     .maybeSingle();
-  if (cardError) return fail(cardError.message);
+  if (cardError) return fail(notSaved(cardError));
   let cardId = existingCard?.id ?? null;
 
   if (!cardId) {
@@ -58,7 +59,7 @@ export const applyDelta = defineAction(async (
     const { error } = await supabase
       .from("cards")
       .upsert(row, { onConflict: "game,external_id", ignoreDuplicates: true });
-    if (error) return fail(error.message);
+    if (error) return fail(notSaved(error));
     // Re-select the id: ignoreDuplicates returns nothing on the race where
     // another client inserted the same new card between our check and insert.
     const { data: card, error: selError } = await supabase
@@ -67,7 +68,7 @@ export const applyDelta = defineAction(async (
       .eq("game", game)
       .eq("external_id", externalId)
       .single();
-    if (selError) return fail(selError.message);
+    if (selError) return fail(notSaved(selError));
     cardId = card.id;
   }
 
@@ -93,7 +94,7 @@ export const applyDelta = defineAction(async (
           .eq("variant", variant)
           .eq("quantity", expected)
           .select("id");
-  if (error && error.code !== UNIQUE_VIOLATION) return fail(error.message);
+  if (error && error.code !== UNIQUE_VIOLATION) return fail(saveFailed(error));
 
   let outcome: QuantityOutcome = { saved: true, quantity: target };
   if (!written?.length) {
@@ -104,7 +105,7 @@ export const applyDelta = defineAction(async (
       .eq("card_id", cardId)
       .eq("variant", variant)
       .maybeSingle();
-    if (readError) return fail(readError.message);
+    if (readError) return fail(loadFailed("the latest quantity", readError));
     outcome = outcomeWithoutWrite(target, row?.quantity);
   }
 

@@ -31,6 +31,22 @@ export function savedCopyDeleted(path: string) {
   send({ type: "deleted", path });
 }
 
+// Longer than the worker needs on a weak signal, in case it was stopped.
+const RELOAD_TIMEOUT_MS = 90_000;
+
+/** Asks the worker to download the page. Resolves to whether that worked. When it
+ *  did, refresh the page: the worker then lets that request take its time. */
+export function downloadLatest(path: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const worker = navigator.serviceWorker?.controller;
+    if (!worker) return resolve(true); // nothing in the way of a normal refresh
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = (e) => resolve(e.data === true);
+    setTimeout(resolve, RELOAD_TIMEOUT_MS, false);
+    worker.postMessage({ type: "reload", path }, [port2]);
+  });
+}
+
 /** The page is on the screen, so it must have a saved copy. */
 export function pageVisited(path: string) {
   send({ type: "visited", path });

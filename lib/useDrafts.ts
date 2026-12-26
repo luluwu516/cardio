@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import { LostReplyError } from "@/lib/actionResult";
 import {
   endSave,
   needsSave,
@@ -10,15 +11,18 @@ import {
   typeDraft,
   type Draft,
 } from "@/lib/draft";
+import { usePageSaves } from "@/lib/usePageSaves";
 
 /**
  * Text the user is typing over stored values, one draft per key. `stored` holds
  * the page's current values (a missing key means empty) and must be memoized: a
- * new Map means the server sent new data. `send` must throw when it fails.
+ * new Map means the server sent new data. `send` must throw when it fails. `labelOf`
+ * names a value for the notice about saves that weren't confirmed.
  */
 export function useDrafts(
   stored: ReadonlyMap<string, string>,
   send: (key: string, text: string) => Promise<unknown>,
+  labelOf: (key: string) => string,
 ) {
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
 
@@ -34,6 +38,12 @@ export function useDrafts(
       return next;
     });
   }
+
+  const saves = usePageSaves(
+    Object.keys(drafts).filter(
+      (key) => drafts[key].sending > 0 || drafts[key].unsure,
+    ),
+  );
 
   const unsaved = (key: string) =>
     needsSave(drafts[key], stored.get(key) ?? "");
@@ -60,12 +70,15 @@ export function useDrafts(
     const change = (fn: (draft: Draft) => Draft) =>
       setDrafts((prev) => ({ ...prev, [key]: fn(prev[key]) }));
     change(startSave);
+    const save = saves.start(key, labelOf(key));
     try {
       await send(key, text);
     } catch (e) {
+      save.failed(e instanceof LostReplyError ? null : (e as Error).message);
       change((draft) => endSave(draft, text, (e as Error).message));
       return false;
     }
+    save.saved();
     change((draft) => endSave(draft, text, null));
     return true;
   }

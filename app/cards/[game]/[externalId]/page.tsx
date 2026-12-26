@@ -2,6 +2,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
+import { loadFailed } from "@/lib/dbError";
 import { renderTime } from "@/lib/renderTime";
 import { createClient } from "@/lib/supabase/server";
 import { getScryfallById } from "@/lib/cards/scryfall";
@@ -17,6 +18,7 @@ import { mtgRow } from "@/lib/cards/upsert";
 import { isGame, type Game } from "@/lib/cards/types";
 import { BackButton } from "@/components/BackButton";
 import { LoadError } from "@/components/LoadError";
+import { PageContent } from "@/components/PageContent";
 import { InlineSymbols } from "@/components/ManaSymbols";
 import { SavedCopyNotice } from "@/components/SavedCopyNotice";
 import { VariantPicker } from "./VariantPicker";
@@ -64,7 +66,7 @@ async function loadFromCards(
     .maybeSingle();
   // Not the same as "not cached yet": falling back to the card API would show an
   // owned card as not owned.
-  if (error) throw new Error(error.message);
+  if (error) throw error;
   if (!data) return null;
   const raw = (data.raw ?? {}) as Record<string, unknown>;
   const setInfo = pickSetInfo(game, raw);
@@ -165,12 +167,12 @@ async function loadFromExternal(
 // A failed read must not look like a missing card or like owning zero copies.
 function CardLoadError({ message }: { message: string }) {
   return (
-    <main className="mx-auto w-full max-w-2xl px-4 pb-24 pt-6">
+    <PageContent failed className="mx-auto w-full max-w-2xl px-4 pb-24 pt-6">
       <div className="mb-4">
         <BackButton />
       </div>
       <LoadError>{message}</LoadError>
-    </main>
+    </PageContent>
   );
 }
 
@@ -210,7 +212,7 @@ export default async function CardDetailPage({
       (await loadFromCards(supabase, game, externalId)) ??
       (await loadFromExternal(game, externalId));
   } catch (e) {
-    return <CardLoadError message={(e as Error).message} />;
+    return <CardLoadError message={loadFailed("this card", e)} />;
   }
   if (!detail) notFound();
 
@@ -228,7 +230,7 @@ export default async function CardDetailPage({
       .select("quantity, variant")
       .eq("card_id", detail.internal_id)
       .eq("user_id", user.id);
-    if (error) return <CardLoadError message={error.message} />;
+    if (error) return <CardLoadError message={loadFailed("your copies of this card", error)} />;
     for (const row of (data ?? []) as OwnedRow[]) {
       ownedByVariant[row.variant] = (ownedByVariant[row.variant] ?? 0) + row.quantity;
     }
@@ -247,7 +249,7 @@ export default async function CardDetailPage({
   const autoOpen = action === "add";
 
   return (
-    <main className="mx-auto w-full max-w-2xl px-4 pb-24 pt-6">
+    <PageContent className="mx-auto w-full max-w-2xl px-4 pb-24 pt-6">
       <SavedCopyNotice renderedAt={renderTime()} />
       <div className="mb-4">
         <BackButton />
@@ -361,6 +363,7 @@ export default async function CardDetailPage({
       <VariantPicker
         game={detail.game}
         externalId={detail.external_id}
+        name={detail.name}
         variants={detail.variants}
         ownedByVariant={ownedByVariant}
         autoOpen={autoOpen}
@@ -376,6 +379,6 @@ export default async function CardDetailPage({
           View on TCGPlayer ↗
         </a>
       ) : null}
-    </main>
+    </PageContent>
   );
 }

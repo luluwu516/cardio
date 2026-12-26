@@ -1,12 +1,21 @@
 "use server";
 
-import { headers } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { revalidatePath } from "next/cache";
+import { createServerClient, type SetAllCookies } from "@supabase/ssr";
 
+import { defineAction, fail, type ActionResult } from "@/lib/actionResult";
+import {
+  AUTH_DOWN_MESSAGE,
+  isAuthOutage,
+  SIGN_OUT_FAILED_MESSAGE,
+} from "@/lib/auth/outage";
 import { createClient } from "@/lib/supabase/server";
 
-export async function login(formData: FormData) {
+// Doesn't redirect: SignInForm must delete the previous user's saved pages first.
+export const login = defineAction(async (
+  formData: FormData,
+): Promise<ActionResult> => {
   const supabase = await createClient();
 
   const { error } = await supabase.auth.signInWithPassword({
@@ -14,13 +23,9 @@ export async function login(formData: FormData) {
     password: formData.get("password") as string,
   });
 
-  if (error) {
-    redirect(`/login?error=${encodeURIComponent(error.message)}`);
-  }
-
-  revalidatePath("/", "layout");
-  redirect("/");
-}
+  if (error) return fail(isAuthOutage(error) ? AUTH_DOWN_MESSAGE : error.message);
+  return { ok: true, data: null };
+});
 
 export async function signInWithGoogle() {
   const supabase = await createClient();
@@ -41,9 +46,38 @@ export async function signInWithGoogle() {
   }
 }
 
-export async function signOut() {
-  const supabase = await createClient();
-  await supabase.auth.signOut();
-  revalidatePath("/", "layout");
-  redirect("/login");
-}
+// Longer than the proxy waits, but the user is looking at the button.
+const SIGN_OUT_TIMEOUT_MS = 8000;
+
+export const signOut = defineAction(async (): Promise<ActionResult> => {
+  const cookieStore = await cookies();
+  const save: SetAllCookies = (toSet) => {
+    for (const c of toSet) cookieStore.set(c.name, c.value, c.options);
+  };
+  // supabase-js drops the local session even when Supabase couldn't end it. The
+  // user would look signed out while the session stays valid, so the cookies are
+  // removed only after a real sign-out.
+  let removeSession = () => {};
+  const supabase = createServerClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+    {
+      global: {
+        fetch: (url, init) =>
+          fetch(url, { ...init, signal: AbortSignal.timeout(SIGN_OUT_TIMEOUT_MS) }),
+      },
+      cookies: {
+        getAll: () => cookieStore.getAll(),
+        setAll: (toSet, headers) => {
+          // Not blank: a refreshed session, which is needed if signing out fails.
+          if (toSet.some((c) => c.value)) save(toSet, headers);
+          else removeSession = () => save(toSet, headers);
+        },
+      },
+    },
+  );
+  const { error } = await supabase.auth.signOut();
+  if (error) return fail(SIGN_OUT_FAILED_MESSAGE);
+  removeSession();
+  return { ok: true, data: null };
+});

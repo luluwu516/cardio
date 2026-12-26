@@ -39,3 +39,15 @@ export function pageVisited(path: string) {
 export function backOnline() {
   send({ type: "online" });
 }
+
+/** Deletes every saved page. The caches also hold private pages of whoever used
+ *  the device before, so call this whenever the user may have changed. */
+export async function deleteSavedCopies() {
+  if (!("caches" in window)) return;
+  const names = await caches.keys();
+  await Promise.all(
+    names
+      .filter((name) => name.startsWith("cardio-offline"))
+      .map((name) => caches.delete(name)),
+  );
+}

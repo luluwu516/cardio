@@ -22,6 +22,7 @@ import {
   type SearchHit,
 } from "@/lib/cards/types";
 import { straightQuotes } from "@/lib/straightQuotes";
+import { authErrorResponse } from "@/lib/supabase/auth";
 import { createClient } from "@/lib/supabase/server";
 
 function intParam(value: string | null): number | undefined {
@@ -166,10 +167,9 @@ export async function GET(
   const supabase = await createClient();
   const {
     data: { user },
+    error: userError,
   } = await supabase.auth.getUser();
-  if (!user) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  if (!user) return authErrorResponse(userError);
 
   const url = new URL(request.url);
   const q = textParam(url.searchParams.get("q"))?.trim() ?? "";

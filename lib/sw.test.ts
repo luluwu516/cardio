@@ -525,6 +525,45 @@ describe("signing out", () => {
   });
 });
 
+describe("signing in with Google", () => {
+  const callback = "/auth/callback?code=1";
+
+  it("deletes the previous user's pages before the next page opens", async () => {
+    await sw.save("/collection", page("Alice"));
+    sw.net.answer = () => new Response(null, { status: 307 });
+    expect((await sw.open(callback)).status).toBe(307);
+    expect(sw.stores.has(PAGES)).toBe(false);
+  });
+
+  it("also deletes what was downloaded while the sign-in was running", async () => {
+    let signedIn!: (res: Response) => void;
+    sw.net.answer = (path) =>
+      path === "/decks"
+        ? html(page("Alice"))
+        : new Promise((resolve) => (signedIn = resolve));
+    const answer = sw.open(callback);
+    sw.tell({ type: "changed", paths: ["/decks"] });
+    await settle();
+    expect(await sw.saved("/decks")).toContain("Alice");
+    signedIn(new Response(null, { status: 307 }));
+    await answer;
+    expect(await sw.saved("/decks")).toBeUndefined();
+  });
+
+  it("deletes them when no reply arrives, since the sign-in may have worked", async () => {
+    await sw.save("/collection", page("Alice"));
+    sw.net.answer = () => Promise.reject(new TypeError("Connection lost"));
+    await expect(sw.open(callback)).rejects.toThrow();
+    expect(sw.stores.has(PAGES)).toBe(false);
+  });
+
+  it("keeps them when the user cancelled", async () => {
+    await sw.save("/collection", page("Alice"));
+    expect(sw.open("/auth/callback?error=access_denied")).toBeUndefined();
+    expect(await sw.saved("/collection")).toContain("Alice");
+  });
+});
+
 describe("build files", () => {
   const files = () => [...sw.stores.get(FILES)!.entries.keys()].map((u) => u.split("/").pop());
 

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { AUTH_DOWN_MESSAGE, isAuthOutage } from "@/lib/auth/outage";
 import { createClient } from "@/lib/supabase/server";
 
 export async function GET(request: Request) {
@@ -13,7 +14,9 @@ export async function GET(request: Request) {
       return NextResponse.redirect(`${origin}/`);
     }
     return NextResponse.redirect(
-      `${origin}/login?error=${encodeURIComponent(error.message)}`,
+      `${origin}/login?error=${encodeURIComponent(
+        isAuthOutage(error) ? AUTH_DOWN_MESSAGE : error.message,
+      )}`,
     );
   }
 

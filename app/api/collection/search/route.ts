@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { straightQuotes } from "@/lib/straightQuotes";
+import { authErrorResponse } from "@/lib/supabase/auth";
 import { createClient } from "@/lib/supabase/server";
 import { applyAlias, aliasesMatching } from "@/lib/cards/aliases";
 import {
@@ -41,10 +42,9 @@ export async function GET(request: Request) {
   const supabase = await createClient();
   const {
     data: { user },
+    error: userError,
   } = await supabase.auth.getUser();
-  if (!user) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  if (!user) return authErrorResponse(userError);
 
   const { data, error } = await supabase
     .from("user_cards")

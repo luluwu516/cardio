@@ -1,8 +1,8 @@
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
-import type { AuthError } from "@supabase/supabase-js";
 import { NextResponse, type NextRequest } from "next/server";
 
 import { pickDisplayName } from "@/lib/auth/displayName";
+import { AUTH_DOWN_MESSAGE, isAuthOutage } from "@/lib/auth/outage";
 
 // Page paths that should NOT be redirected to /login when there's no session.
 // `/api/*` is also treated as public (handled inline) so API routes return
@@ -14,22 +14,20 @@ const PUBLIC_PATHS = ["/login", "/auth"];
 // second auth round-trip.
 const USER_NAME_HEADER = "x-cardio-user-name";
 
+// Request header that tells /login the user may still be signed in: there is a
+// session cookie, but Supabase Auth can't check it.
+const AUTH_DOWN_HEADER = "x-cardio-auth-down";
+
 // supabase-js retries a failing token refresh for about 25 seconds, so cap the
 // whole auth check instead of each request.
 const AUTH_TIMEOUT_MS = 5000;
 
-// True when getUser failed because Supabase is unreachable, broken or rate
-// limiting us, which says nothing about whether the user is signed in.
-function isAuthOutage(error: AuthError | null): boolean {
-  if (!error) return false;
-  return !error.status || error.status === 429 || error.status >= 500;
-}
-
 export async function updateSession(request: NextRequest) {
-  // Strip any inbound copy of our user-name header so a client can't forge
-  // it on a public route where middleware doesn't otherwise set it.
+  // Strip any inbound copy of our own headers so a client can't forge them on a
+  // public route where middleware doesn't otherwise set them.
   const fwdHeaders = new Headers(request.headers);
   fwdHeaders.delete(USER_NAME_HEADER);
+  fwdHeaders.delete(AUTH_DOWN_HEADER);
 
   // Cookies Supabase wants to write during getUser are collected and applied
   // to the final response at the bottom.
@@ -88,14 +86,17 @@ export async function updateSession(request: NextRequest) {
     fwdHeaders.set(USER_NAME_HEADER, encodeURIComponent(pickDisplayName(user)));
   }
 
+  // Without a session cookie getUser doesn't ask Supabase, so an outage means that
+  // there is one.
+  if (outage) fwdHeaders.set(AUTH_DOWN_HEADER, "1");
+
   let response: NextResponse;
   if (outage && isApi) {
     // Answer for the route handler: its own client would start the same retries
     // again, and could clear the session cookies.
-    response = NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    response = NextResponse.json({ error: AUTH_DOWN_MESSAGE }, { status: 503 });
   } else if (outage && !isPublic) {
-    // Not a redirect: /login wipes the offline cache, and the user may well be
-    // signed in. The service worker answers a 503 with the cached page.
+    // Not a redirect: the user may well be signed in. The service worker answers a 503 with the cached page.
     response = new NextResponse(
       "cardIO can't reach its database right now. Please try again in a few minutes.",
       { status: 503, headers: { "Cache-Control": "no-store" } },

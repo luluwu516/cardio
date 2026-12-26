@@ -31,4 +31,6 @@ export interface SearchHit {
   image_url: string | null;
   /** Total quantity the current user already owns across all variants. */
   owned: number;
+  /** For /search only, ready to show. Null when the card has no price. */
+  price?: string | null;
 }

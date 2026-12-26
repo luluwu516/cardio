@@ -61,6 +61,11 @@ export interface YgoSearchFilters {
   dir?: "asc" | "desc";
 }
 
+// "?" (-1) isn't a low number, and cards without the number don't match either.
+// YGOPRODeck's own `lte` does return "?".
+const isAtMost = (value: number | null | undefined, max: number) =>
+  value != null && value >= 0 && value <= max;
+
 const byName = new Intl.Collator("en").compare;
 
 /** The number to sort by, or null when the card has none: Spells and Traps, "?"
@@ -214,14 +219,9 @@ export async function searchYgo(
     cards.push(c);
   }
 
-  if (filters.atkMax !== undefined) {
-    const max = filters.atkMax;
-    cards = cards.filter((c) => (c.atk ?? 0) <= max);
-  }
-  if (filters.defMax !== undefined) {
-    const max = filters.defMax;
-    cards = cards.filter((c) => (c.def ?? 0) <= max);
-  }
+  const { atkMax, defMax } = filters;
+  if (atkMax !== undefined) cards = cards.filter((c) => isAtMost(c.atk, atkMax));
+  if (defMax !== undefined) cards = cards.filter((c) => isAtMost(c.def, defMax));
 
   return sortYgo(cards, filters.sort, filters.dir).slice(0, limit);
 }

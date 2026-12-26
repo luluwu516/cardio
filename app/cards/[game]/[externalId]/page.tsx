@@ -11,8 +11,13 @@ import {
   mtgVariantsFromRaw,
   ygoVariantsFromRaw,
 } from "@/lib/cards/variants";
+import { decodeEntities } from "@/lib/cards/entities";
 import { applyAlias } from "@/lib/cards/aliases";
-import { pickMtgFields, pickSetInfo } from "@/lib/cards/rawFields";
+import {
+  pickMtgFields,
+  pickSetInfo,
+  pickYgoStats,
+} from "@/lib/cards/rawFields";
 import { tcgPlayerSearchUrl } from "@/lib/cards/tcgplayer";
 import { mtgRow } from "@/lib/cards/upsert";
 import { isGame, type Game } from "@/lib/cards/types";
@@ -39,9 +44,12 @@ interface CardDetail {
    *  (the row should be hidden on the detail page). */
   colors: string[] | null;
   attribute: string | null;
-  atk: number | null;
-  def: number | null;
+  /** Text, because it can be "?". */
+  atk: string | null;
+  def: string | null;
   level: number | null;
+  /** Link monsters only; they have no level. */
+  link: number | null;
   archetype: string | null;
   legalities: Record<string, string> | null;
   tcgplayer_url: string | null;
@@ -86,9 +94,7 @@ async function loadFromCards(
     mana_cost: data.mana_cost,
     colors: game === "MTG" ? pickMtgFields(raw).colors : null,
     attribute: data.attribute,
-    atk: typeof raw.atk === "number" ? (raw.atk as number) : null,
-    def: typeof raw.def === "number" ? (raw.def as number) : null,
-    level: typeof raw.level === "number" ? (raw.level as number) : null,
+    ...pickYgoStats(raw),
     archetype:
       typeof raw.archetype === "string" ? (raw.archetype as string) : null,
     legalities:
@@ -124,9 +130,7 @@ async function loadFromExternal(
       mana_cost: row.mana_cost,
       colors: row.colors,
       attribute: null,
-      atk: null,
-      def: null,
-      level: null,
+      ...pickYgoStats(null),
       archetype: null,
       legalities: c.legalities ?? null,
       tcgplayer_url: tcgPlayerSearchUrl("MTG", displayName),
@@ -138,8 +142,7 @@ async function loadFromExternal(
   }
   const c = await getYgoById(externalId);
   if (!c) return null;
-  const ygoSetName = c.card_sets?.[0]?.set_name ?? null;
-  const displayName = applyAlias("YGO", String(c.id), c.name);
+  const displayName = applyAlias("YGO", String(c.id), decodeEntities(c.name));
   return {
     internal_id: null,
     game,
@@ -151,15 +154,12 @@ async function loadFromExternal(
     mana_cost: null,
     colors: null,
     attribute: c.attribute ?? null,
-    atk: typeof c.atk === "number" ? c.atk : null,
-    def: typeof c.def === "number" ? c.def : null,
-    level: typeof c.level === "number" ? c.level : null,
+    ...pickYgoStats(c),
     archetype: c.archetype ?? null,
     legalities: null,
     tcgplayer_url: tcgPlayerSearchUrl("YGO", displayName),
     scryfall_uri: null,
-    set_name: ygoSetName,
-    set_query: ygoSetName,
+    ...pickSetInfo("YGO", c),
     variants: ygoVariantsFromRaw(c),
   };
 }
@@ -330,6 +330,12 @@ export default async function CardDetailPage({
               <>
                 <dt className="text-zinc-500">Level</dt>
                 <dd className="font-medium">{detail.level}</dd>
+              </>
+            ) : null}
+            {detail.link !== null ? (
+              <>
+                <dt className="text-zinc-500">Link</dt>
+                <dd className="font-medium">{detail.link}</dd>
               </>
             ) : null}
             {detail.atk !== null ? (

@@ -52,6 +52,15 @@ describe("searchYgo", () => {
     expect(await search({ sort, dir })).toEqual(expected);
   });
 
+  it.each([
+    [{ atkMax: 1500 }, ["Twin Zero", "Twin Link", "B Mid", "A Mid"]],
+    [{ atkMin: 0, atkMax: 0 }, ["Twin Zero"]],
+    [{ defMax: 1000 }, ["Twin Zero", "B Mid", "A Mid"]],
+    [{ defMin: 0, defMax: 0 }, ["Twin Zero"]],
+  ])("leaves out ? and cards without the number for %j", async (filters, expected) => {
+    expect(await search(filters)).toEqual(expected);
+  });
+
   it("sorts before applying the limit", async () => {
     expect(await search({ sort: "atk", dir: "desc" }, 2)).toEqual(["Twin Big", "A Mid"]);
   });

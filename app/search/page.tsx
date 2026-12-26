@@ -427,6 +427,9 @@ function SearchInner() {
                 <div className="space-y-1 px-2 pt-2">
                   <p className="truncate text-sm font-medium">{hit.name}</p>
                   <p className="truncate text-xs text-zinc-500">{hit.type}</p>
+                  <p className="truncate text-xs tabular-nums text-zinc-700 dark:text-zinc-300">
+                    {hit.price ?? "No price"}
+                  </p>
                 </div>
               </Link>
 

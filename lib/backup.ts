@@ -2,6 +2,7 @@
 // Kept out of the "use server" actions so it can be tested without a database.
 
 import { DECK_NAME_MAX, DECK_NOTE_MAX, limitText } from "./cards/deck";
+import { decodeEntities } from "./cards/entities";
 import { csvEscape, parseCsv } from "./csv";
 import {
   pickMtgFields,
@@ -241,10 +242,14 @@ export function cardFromRow(
   // Backups made before double-faced cards were read correctly have these
   // columns blank, but their `raw` is complete.
   const mtg = game === "MTG" ? pickMtgFields(raw) : null;
+  // Older backups can also hold the name as YGOPRODeck encoded it. It is then still
+  // the same as in `raw`; one that differs has been decoded already.
+  const isEncoded =
+    game === "YGO" && row.name === (raw as Record<string, unknown>).name;
   return {
     game,
     external_id: row.external_id,
-    name: row.name,
+    name: isEncoded ? decodeEntities(row.name) : row.name,
     type: row.type || (mtg?.type ?? null),
     frame_type: row.frame_type,
     description: row.description || (mtg?.description ?? null),

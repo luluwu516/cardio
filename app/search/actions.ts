@@ -1,9 +1,8 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
 
-import { createClient } from "@/lib/supabase/server";
+import { requireUser } from "@/lib/supabase/auth";
 import { defineAction, fail, type ActionResult } from "@/lib/actionResult";
 import { fetchCardRow } from "@/lib/cards/upsert";
 import type { Game } from "@/lib/cards/types";
@@ -35,11 +34,7 @@ export const applyDelta = defineAction(async (
   if (!isValidChange(change)) return fail("Invalid quantity.");
   const { expected, target } = change;
 
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) redirect("/login");
+  const { supabase, user } = await requireUser();
 
   // Locate (or create) the master card row.
   const { data: existingCard, error: cardError } = await supabase
@@ -124,11 +119,7 @@ export async function removeAllFromCollection(
   game: Game,
   externalId: string,
 ) {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) redirect("/login");
+  const { supabase, user } = await requireUser();
 
   const { data: card, error: cardError } = await supabase
     .from("cards")

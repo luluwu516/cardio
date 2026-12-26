@@ -2,7 +2,9 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 
 import { ClearOfflineCache } from "@/components/ClearOfflineCache";
-import { login, signInWithGoogle } from "./actions";
+import { AUTH_DOWN_MESSAGE } from "@/lib/auth/outage";
+import { signInWithGoogle } from "./actions";
+import { SignInError, SignInForm } from "./SignInForm";
 
 type SearchParams = Promise<{ error?: string }>;
 
@@ -13,13 +15,18 @@ export default async function LoginPage({
 }) {
   // Set by the proxy for signed-in users. Asking Supabase again here would double
   // the wait while Auth is down.
-  if ((await headers()).get("x-cardio-user-name")) redirect("/");
+  const requestHeaders = await headers();
+  if (requestHeaders.get("x-cardio-user-name")) redirect("/");
+  // Set by the proxy when there is a session that it can't check.
+  const authDown = requestHeaders.has("x-cardio-auth-down");
 
   const { error } = await searchParams;
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-zinc-50 px-4 py-12 dark:bg-black">
-      <ClearOfflineCache />
+      {/* Not while the user may still be signed in: these pages are all they can
+          read until Supabase is back. Whoever signs in next deletes them. */}
+      {authDown ? null : <ClearOfflineCache />}
       <div className="w-full max-w-sm space-y-6">
         <div className="space-y-2 text-center">
           <h1 className="text-3xl font-semibold tracking-tight">cardIO</h1>
@@ -28,13 +35,19 @@ export default async function LoginPage({
           </p>
         </div>
 
-        {error ? (
-          <div className="rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-700 dark:text-red-300">
-            {error}
+        {authDown ? (
+          <div className="space-y-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-300">
+            <p>{AUTH_DOWN_MESSAGE}</p>
+            {/* A full load, which the service worker answers with the saved copy. */}
+            <a href="/collection" className="inline-block font-medium underline">
+              Open your saved collection
+            </a>
           </div>
         ) : null}
 
-        <form className="space-y-3">
+        {error ? <SignInError>{error}</SignInError> : null}
+
+        <SignInForm>
           <div className="space-y-1">
             <label htmlFor="email" className="text-sm font-medium">
               Email
@@ -64,13 +77,13 @@ export default async function LoginPage({
           </div>
           <div className="pt-1">
             <button
-              formAction={login}
+              type="submit"
               className="w-full rounded-md bg-zinc-900 px-3 py-2 text-sm font-medium text-white hover:bg-zinc-800 dark:bg-white dark:text-black dark:hover:bg-zinc-200"
             >
               Sign in
             </button>
           </div>
-        </form>
+        </SignInForm>
 
         <div className="flex items-center gap-3">
           <div className="h-px flex-1 bg-zinc-200 dark:bg-zinc-800" />

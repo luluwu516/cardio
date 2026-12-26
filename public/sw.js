@@ -15,13 +15,15 @@
 //     links and direct visits always show the same one.
 //   - "/"                                  → network, or a redirect to /collection.
 //     Installed apps launch at "/", and a redirect is never cached.
-//   - /api, /auth, non-GET, cross-origin   → not handled
+//   - the end of a Google sign-in           → network, then the saved pages are deleted
+//   - /api, other /auth, non-GET, cross-origin → not handled
 //   - everything else same-origin (icons)  → cache-first
 //
 // Each page has one saved HTML copy, without its query string. It is replaced when
 // the page is opened, and when the app reports a saved change (lib/savedCopies.ts).
 //
-// CACHE holds private pages, so /login deletes it (components/ClearOfflineCache.tsx).
+// CACHE holds private pages, so /login, signing in and signing out delete it
+// (deleteSavedCopies in lib/savedCopies.ts).
 // Every download opens the cache before it fetches: once /login has deleted the
 // cache, that handle points at the deleted one, so a late write can't bring the
 // previous user's pages back.
@@ -116,6 +118,10 @@ self.addEventListener("fetch", (event) => {
 
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return; // card-art CDNs, etc.
+  if (url.pathname === "/auth/callback" && url.searchParams.has("code")) {
+    event.respondWith(signIn(req));
+    return;
+  }
   if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/auth/")) {
     return; // never cache API results or the OAuth callback
   }
@@ -217,6 +223,17 @@ const markSlow = () => {
 };
 
 // ─── Requests ───────────────────────────────────────────────────────────────
+
+// Back from Google. The saved pages can belong to someone else, because /login
+// keeps them while Supabase can't tell who is signed in. Deleted after the reply:
+// a download that starts before it still gets the previous user's pages.
+async function signIn(req) {
+  try {
+    return await fetch(req);
+  } finally {
+    await caches.delete(CACHE);
+  }
+}
 
 async function launch(event) {
   const cache = await caches.open(CACHE);

@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
-import { createClient } from "@/lib/supabase/server";
+import { requireUser } from "@/lib/supabase/auth";
 import { defineAction, fail, type ActionResult } from "@/lib/actionResult";
 import { fetchCardRow } from "@/lib/cards/upsert";
 import {
@@ -25,15 +25,6 @@ import {
   type QuantityChange,
   type QuantityOutcome,
 } from "@/lib/quantity";
-
-async function requireUser() {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) redirect("/login");
-  return { supabase, user };
-}
 
 function parseGame(raw: FormDataEntryValue | null): Game | null {
   return raw === "YGO" || raw === "MTG" ? raw : null;

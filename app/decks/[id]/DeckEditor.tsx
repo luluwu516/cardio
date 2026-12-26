@@ -18,6 +18,7 @@ import { useDrafts, type Drafts } from "@/lib/useDrafts";
 import { useOnlineStatus } from "@/lib/useOnlineStatus";
 import { useQuantityEdits } from "@/lib/useQuantityEdits";
 import { QuantityProblems } from "@/components/QuantityProblems";
+import { QuantityStepper } from "@/components/QuantityStepper";
 import {
   addMissingToWishlist,
   changeDeckCardQuantity,
@@ -464,12 +465,7 @@ function BoardSection({
         <ul className="space-y-2">
           {cards.map((dc) => {
             const missing = missingOf(dc);
-            const {
-              quantity: displayQty,
-              dirty,
-              saving: isCommitting,
-              error: saveError,
-            } = edits.view(dc.externalId);
+            const edit = edits.view(dc.externalId);
             const hasViolation = !!dc.violation;
             return (
               <li
@@ -521,47 +517,26 @@ function BoardSection({
                         </p>
                       ) : null}
                     </Link>
-                    <div className="flex shrink-0 items-center gap-1 self-end sm:self-auto">
-                      <button
-                        onClick={() => edits.adjust(dc.externalId, dc.name, -1)}
-                        disabled={isCommitting || displayQty === 0 || !online}
-                        aria-label={`Remove one from ${kind}`}
-                        className="h-8 w-8 rounded-md border border-zinc-300 text-sm hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-zinc-700 dark:hover:bg-zinc-800"
-                      >
-                        −
-                      </button>
-                      <span
-                        className={
-                          "w-6 text-center text-sm font-medium tabular-nums " +
-                          (dirty ? "text-zinc-900 dark:text-zinc-100" : "")
-                        }
-                      >
-                        {displayQty}
-                      </span>
-                      <button
-                        onClick={() => edits.adjust(dc.externalId, dc.name, +1)}
-                        disabled={isCommitting || !online}
-                        aria-label={`Add one to ${kind}`}
-                        className="h-8 w-8 rounded-md border border-zinc-300 text-sm hover:bg-zinc-100 disabled:opacity-60 dark:border-zinc-700 dark:hover:bg-zinc-800"
-                      >
-                        +
-                      </button>
-                      <button
-                        onClick={() => onConfirm(dc.externalId)}
-                        disabled={!dirty || isCommitting || !online}
-                        className="ml-1 h-8 rounded-md bg-zinc-900 px-3 text-xs font-medium text-white hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-white dark:text-black dark:hover:bg-zinc-200"
-                      >
-                        {isCommitting ? "Saving…" : "Confirm"}
-                      </button>
-                    </div>
+                    <QuantityStepper
+                      edit={edit}
+                      online={online}
+                      labels={{
+                        remove: `Remove one from ${kind}`,
+                        add: `Add one to ${kind}`,
+                      }}
+                      onAdjust={(sign) =>
+                        edits.adjust(dc.externalId, dc.name, sign)
+                      }
+                      onConfirm={() => onConfirm(dc.externalId)}
+                    />
                   </div>
                 </div>
-                {saveError ? (
+                {edit.error ? (
                   <p
                     role="alert"
                     className="text-xs text-red-600 dark:text-red-400"
                   >
-                    {saveError}
+                    {edit.error}
                   </p>
                 ) : null}
                 {notes ? (

@@ -432,7 +432,7 @@ export function CollectionList({
               <CollectionItem
                 key={row.id}
                 row={row}
-                {...edits.view(row.id)}
+                edit={edits.view(row.id)}
                 onAdjust={(sign) =>
                   edits.adjust(row.id, `${row.card?.name} (${row.variant})`, sign)
                 }

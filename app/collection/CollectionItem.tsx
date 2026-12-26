@@ -3,7 +3,9 @@
 import Image from "next/image";
 import Link from "next/link";
 
+import { QuantityStepper } from "@/components/QuantityStepper";
 import { useOnlineStatus } from "@/lib/useOnlineStatus";
+import type { EditView } from "@/lib/useQuantityEdits";
 import type { CollectionRow } from "./types";
 
 // One row in the collection list. The −/+ buttons only stage a change; the
@@ -13,18 +15,12 @@ import type { CollectionRow } from "./types";
 // component unmounts when the user pages or filters.
 export function CollectionItem({
   row,
-  quantity,
-  dirty,
-  saving,
-  error,
+  edit,
   onAdjust,
   onConfirm,
 }: {
   row: CollectionRow;
-  quantity: number;
-  dirty: boolean;
-  saving: boolean;
-  error: string | null;
+  edit: EditView;
   onAdjust: (sign: 1 | -1) => void;
   onConfirm: () => void;
 }) {
@@ -73,44 +69,19 @@ export function CollectionItem({
               {row.variant}
             </p>
           </Link>
-          <div className="flex shrink-0 items-center gap-1 self-end sm:self-auto">
-          <button
-            onClick={() => onAdjust(-1)}
-            disabled={saving || quantity === 0 || !online}
-            aria-label="Decrease quantity"
-            className="h-8 w-8 rounded-md border border-zinc-300 text-sm hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-zinc-700 dark:hover:bg-zinc-800"
-          >
-            −
-          </button>
-          <span
-            className={
-              "w-6 text-center text-sm font-medium tabular-nums " +
-              (dirty ? "text-zinc-900 dark:text-zinc-100" : "")
-            }
-          >
-            {quantity}
-          </span>
-          <button
-            onClick={() => onAdjust(+1)}
-            disabled={saving || !online}
-            aria-label="Increase quantity"
-            className="h-8 w-8 rounded-md border border-zinc-300 text-sm hover:bg-zinc-100 disabled:opacity-60 dark:border-zinc-700 dark:hover:bg-zinc-800"
-          >
-            +
-          </button>
-          <button
-            onClick={onConfirm}
-            disabled={!dirty || saving || !online}
-            className="ml-2 h-8 rounded-md bg-zinc-900 px-3 text-xs font-medium text-white hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-white dark:text-black dark:hover:bg-zinc-200"
-          >
-            {saving ? "Saving…" : "Confirm"}
-          </button>
-          </div>
+          <QuantityStepper
+            edit={edit}
+            online={online}
+            labels={{ remove: "Decrease quantity", add: "Increase quantity" }}
+            onAdjust={onAdjust}
+            onConfirm={onConfirm}
+            confirmClass="ml-2 h-8"
+          />
         </div>
       </div>
-      {error ? (
+      {edit.error ? (
         <p role="alert" className="text-xs text-red-600 dark:text-red-400">
-          {error}
+          {edit.error}
         </p>
       ) : null}
     </li>

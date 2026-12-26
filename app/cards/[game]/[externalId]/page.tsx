@@ -8,8 +8,8 @@ import { createClient, type Supabase } from "@/lib/supabase/server";
 import { getScryfallById } from "@/lib/cards/scryfall";
 import { getYgoById, ygoImage } from "@/lib/cards/ygoprodeck";
 import {
-  mtgVariantsFromRaw,
-  ygoVariantsFromRaw,
+  mtgVariantsForCard,
+  ygoVariantsForCard,
 } from "@/lib/cards/variants";
 import { decodeEntities } from "@/lib/cards/entities";
 import { applyAlias } from "@/lib/cards/aliases";
@@ -76,7 +76,7 @@ async function loadFromCards(
   const raw = (data.raw ?? {}) as Record<string, unknown>;
   const setInfo = pickSetInfo(game, raw);
   const variants =
-    game === "YGO" ? ygoVariantsFromRaw(raw) : mtgVariantsFromRaw(raw);
+    game === "YGO" ? ygoVariantsForCard(raw) : mtgVariantsForCard(raw);
   return {
     internal_id: data.id,
     game,
@@ -120,7 +120,7 @@ async function loadFromExternal(
       archetype: null,
       set_name: c.set_name ?? c.set ?? null,
       set_query: c.set ?? null,
-      variants: mtgVariantsFromRaw(c),
+      variants: mtgVariantsForCard(c),
     };
   }
   const c = await getYgoById(externalId);
@@ -139,7 +139,7 @@ async function loadFromExternal(
     ...pickYgoStats(c),
     archetype: c.archetype ?? null,
     ...pickSetInfo("YGO", c),
-    variants: ygoVariantsFromRaw(c),
+    variants: ygoVariantsForCard(c),
   };
 }
 

@@ -84,23 +84,14 @@ export function resolveTypedRarity(
 
 const MTG_FINISH_ORDER = ["nonfoil", "foil", "etched"];
 
-function dedupeOrdered<T>(xs: T[]): T[] {
-  const seen = new Set<T>();
-  const out: T[] = [];
-  for (const x of xs) {
-    if (seen.has(x)) continue;
-    seen.add(x);
-    out.push(x);
-  }
-  return out;
-}
-
-export function ygoVariantsForCard(card: YgoCard): string[] {
+export function ygoVariantsForCard(
+  card: Pick<YgoCard, "card_sets">,
+): string[] {
   const cleaned = (card.card_sets ?? [])
     .map((s) => normalizeYgoRarity(s.set_rarity))
     .filter((r): r is string => r !== null);
   if (cleaned.length === 0) return ["Common"];
-  const unique = dedupeOrdered(cleaned);
+  const unique = [...new Set(cleaned)];
   // Stable display order: known rarities first by hierarchy, unknown rarities
   // (rare promotional names) appended in the order we saw them.
   const known: string[] = [];
@@ -115,29 +106,14 @@ export function ygoVariantsForCard(card: YgoCard): string[] {
   return [...known, ...unknown];
 }
 
-export function mtgVariantsForCard(card: ScryfallCard): string[] {
+export function mtgVariantsForCard(
+  card: Pick<ScryfallCard, "finishes">,
+): string[] {
   const raw = (card.finishes ?? []).filter((f) => typeof f === "string");
-  const unique = dedupeOrdered(raw);
+  const unique = [...new Set(raw)];
   if (unique.length === 0) return ["Nonfoil"];
   unique.sort(
     (a, b) => MTG_FINISH_ORDER.indexOf(a) - MTG_FINISH_ORDER.indexOf(b),
   );
-  return unique.map(prettyMtgFinish);
-}
-
-function prettyMtgFinish(f: string): string {
-  if (f === "nonfoil") return "Nonfoil";
-  if (f === "foil") return "Foil";
-  if (f === "etched") return "Etched";
-  return f.charAt(0).toUpperCase() + f.slice(1);
-}
-
-export function ygoVariantsFromRaw(raw: unknown): string[] {
-  if (!raw || typeof raw !== "object") return ["Common"];
-  return ygoVariantsForCard(raw as YgoCard);
-}
-
-export function mtgVariantsFromRaw(raw: unknown): string[] {
-  if (!raw || typeof raw !== "object") return ["Nonfoil"];
-  return mtgVariantsForCard(raw as ScryfallCard);
+  return unique.map((f) => f.charAt(0).toUpperCase() + f.slice(1));
 }

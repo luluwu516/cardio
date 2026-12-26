@@ -1,6 +1,10 @@
 import { describe, it, expect } from "vitest";
 
-import { resolveTypedRarity, ygoVariantsForCard } from "./variants";
+import {
+  mtgVariantsForCard,
+  resolveTypedRarity,
+  ygoVariantsForCard,
+} from "./variants";
 import type { YgoCard } from "./ygoprodeck";
 
 // ygoVariantsForCard is the public surface over the (private) rarity
@@ -51,6 +55,17 @@ describe("ygoVariantsForCard", () => {
 
   it("defaults to Common when a card has no printings", () => {
     expect(ygoVariantsForCard(card([]))).toEqual(["Common"]);
+  });
+});
+
+describe("mtgVariantsForCard", () => {
+  it("names each finish once, plain ones first", () => {
+    const finishes = ["etched", "foil", "nonfoil", "foil"];
+    expect(mtgVariantsForCard({ finishes })).toEqual(["Nonfoil", "Foil", "Etched"]);
+  });
+
+  it("falls back to Nonfoil", () => {
+    expect(mtgVariantsForCard({})).toEqual(["Nonfoil"]);
   });
 });
 

@@ -60,8 +60,8 @@ function slowHtml() {
 
 type Answer = Response | Promise<Response>;
 
-function startWorker() {
-  const stores = new Map<string, FakeCache>();
+/** `stores`: the caches of an earlier worker, which survive when it is stopped. */
+function startWorker(stores = new Map<string, FakeCache>()) {
   const caches = {
     open: async (name: string) => {
       if (!stores.has(name)) stores.set(name, new FakeCache());
@@ -105,7 +105,7 @@ function startWorker() {
   runInContext(
     source,
     createContext({
-      self, caches, fetch, URL, Date, AbortController, TextDecoder,
+      self, caches, fetch, URL, Date, AbortController, TextDecoder, TextEncoder, crypto,
       Response: WorkerResponse, clearTimeout: (id: number) => clearTimeout(id),
       setTimeout: (...args: Parameters<typeof setTimeout>) => setTimeout(...args),
     }),
@@ -526,8 +526,122 @@ describe("saved copies", () => {
   it("marks a saved copy with the time it was made", async () => {
     await sw.save("/decks", page('<div data-rendered-at="1766650000000"></div>'));
     expect(await (await sw.open("/decks")).text()).toContain(
-      '<head><meta name="cardio-saved-copy" content="1766650000000">',
+      '<head><meta name="cardio-saved-copy" content="1766650000000" data-version="',
     );
+  });
+});
+
+describe("a saved copy that is on the screen", () => {
+  const made = (at: number, text: string) =>
+    page(`<div data-rendered-at="${at}"></div>${text}<script>"renderedAt":${at}</script>`);
+
+  /** Opens the page on a weak signal, so the saved copy is shown. Returns what the
+   *  page then asks the worker, and the answers. */
+  async function showCopy(path = "/collection", stored = made(1000000000001, "old")) {
+    await sw.save(path.split("?")[0], stored);
+    const slow = slowHtml();
+    sw.net.answer = () => slow.res;
+    const opened = sw.open(path);
+    await vi.advanceTimersByTimeAsync(4100);
+    const tag = (await (await opened).text()).match(
+      /content="(\d+)" data-version="([^"]+)"/,
+    )!;
+    const answers = vi.fn();
+    const ask = () =>
+      sw.tell(
+        { type: "compare", path: path.split("?")[0], madeAt: tag[1], version: tag[2] },
+        { postMessage: answers },
+      );
+    return { slow, ask, answers };
+  }
+
+  // Hashing really runs in the background, which fake timers don't wait for.
+  beforeEach(() => void vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] }));
+
+  it.each([
+    ["same", "old"],
+    ["changed", "new"],
+  ])("is reported as %s once the download ends, without a request", async (answer, text) => {
+    const { slow, ask, answers } = await showCopy();
+    ask();
+    await settle();
+    expect(answers).not.toHaveBeenCalled(); // still downloading
+    slow.finish(made(1000000000002, text));
+    await sw.idle();
+    expect(answers.mock.calls).toEqual([[answer]]);
+    expect(sw.count("/collection")).toBe(1);
+  });
+
+  it("isn't taken for the newest one when the download failed", async () => {
+    const { slow, ask, answers } = await showCopy();
+    ask();
+    slow.fail();
+    await sw.idle();
+    expect(answers.mock.calls).toEqual([[null]]);
+  });
+
+  it.each([
+    ["same", "old"],
+    ["changed", "new"],
+  ])("is still reported as %s after iOS stopped the worker", async (answer, text) => {
+    const { slow, ask, answers } = await showCopy();
+    slow.finish(made(1000000000002, text));
+    await sw.idle();
+    sw = startWorker(sw.stores);
+    ask();
+    await sw.idle();
+    expect(answers.mock.calls).toEqual([[answer]]);
+    expect(sw.requests).toEqual([]);
+  });
+
+  it("is compared again after a save", async () => {
+    const { slow, ask, answers } = await showCopy();
+    slow.finish(made(1000000000002, "old"));
+    await sw.idle();
+    ask();
+    await sw.idle();
+    sw.net.answer = () => html(made(1000000000003, "edited"));
+    sw.tell({ type: "changed", paths: ["/collection"] });
+    ask();
+    await sw.idle();
+    expect(answers.mock.calls).toEqual([["same"], ["changed"]]);
+  });
+
+  // Next cuts and orders these scripts differently when the database is slow.
+  it.each([
+    ["same", '1:[]\\n2:"', 'elf"'],
+    ["changed", '1:[]\\n2:"', 'orc"'],
+  ])("is reported as %s when the parts arrive in another order", async (answer, a, b) => {
+    const push = (data: string) => `<script>self.__next_f.push([1,"${data}"])</script>`;
+    const body = '<div hidden id="S:1">Elf</div><script>$RC("B:1","S:1")</script>';
+    const quoted = (text: string) => text.replaceAll('"', '\\"');
+    const { slow, ask, answers } = await showCopy(
+      "/decks",
+      made(1000000000001, body + push(quoted('1:[]\\n2:"elf"'))),
+    );
+    slow.finish(made(1000000000002, push(quoted(a)) + push(quoted(b)) + body));
+    await sw.idle();
+    ask();
+    await sw.idle();
+    expect(answers.mock.calls).toEqual([[answer]]);
+  });
+
+  it("isn't called changed only because the filters in the address differ", async () => {
+    const { slow, ask, answers } = await showCopy("/collection?q=elf");
+    slow.finish(made(1000000000002, "old, filtered"));
+    await sw.idle();
+    ask();
+    await sw.idle();
+    expect(answers.mock.calls).toEqual([[null]]);
+  });
+
+  it("can't be compared when the user has signed out", async () => {
+    const { slow, ask, answers } = await showCopy();
+    slow.fail();
+    sw.signOut();
+    ask();
+    await sw.idle();
+    expect(answers.mock.calls).toEqual([[null]]);
   });
 });
 

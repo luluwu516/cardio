@@ -49,12 +49,14 @@ export function downloadLatest(path: string): Promise<boolean> {
 
 /** Asks the worker whether a newer copy of the page is stored, and whether it differs
  *  from the saved copy on the screen (`madeAt` and `version` in its tag). Waits for a
- *  download that is running. Null when that can't be told. Never resolves when an
+ *  download that is running. `retry` downloads the page once if nothing newer is
+ *  stored, for when the signal may be back. Null when that can't be told. Never resolves when an
  *  older worker doesn't know the question, or when iOS stops the worker. */
 export function compareSavedCopy(
   path: string,
   madeAt: string,
   version: string,
+  retry: boolean,
 ): Promise<"same" | "changed" | null> {
   return new Promise((resolve) => {
     const worker = navigator.serviceWorker?.controller;
@@ -64,7 +66,7 @@ export function compareSavedCopy(
       port1.close();
       resolve(e.data);
     };
-    worker.postMessage({ type: "compare", path, madeAt, version }, [port2]);
+    worker.postMessage({ type: "compare", path, madeAt, version, retry }, [port2]);
   });
 }
 

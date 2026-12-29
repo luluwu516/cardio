@@ -431,13 +431,25 @@ function unordered(html) {
   return [...parts, ...data.split("\\n")].sort().join("\n");
 }
 
+async function storedCopy(path) {
+  const copy = await savedPage(await caches.open(CACHE), path);
+  return copy && readCopy(copy);
+}
+
 // Compares the copy on the screen with the stored one, after any download that is
 // running: "same", "changed", or null when that can't be told. Worked out from the
-// cache every time, because iOS stops this worker whenever it likes.
-async function compare({ path, madeAt, version }) {
+// cache every time, because iOS stops this worker whenever it likes. `retry`: the
+// signal may be back, so download the page once if nothing newer is stored.
+async function compare({ path, madeAt, version, retry }) {
+  const isHung =
+    retry && jobs.has(path) && Date.now() - heardAt.get(path) > SILENT_LIMIT;
+  if (isHung) void savePath(path); // drops it and starts again
   await jobs.get(path)?.done;
-  const copy = await savedPage(await caches.open(CACHE), path);
-  const stored = copy && (await readCopy(copy));
+  let stored = await storedCopy(path);
+  if (retry && !isHung && stored?.madeAt === madeAt) {
+    await (jobs.get(path)?.done ?? savePath(path));
+    stored = await storedCopy(path);
+  }
   // The time is the same when the download failed: this is still the same copy.
   if (!stored?.madeAt || stored.madeAt === madeAt) return null;
   if (stored.version === version) return "same";
@@ -677,6 +689,8 @@ function savePath(path) {
 }
 
 async function download(path, signal) {
+  // Before the first wait, or this new download looks silent since the last one.
+  heardAt.set(path, Date.now());
   const cache = await caches.open(CACHE);
   // "manual" so a redirect to /login isn't followed and saved as this page.
   const { stored } = startLoad(cache, path, () =>
@@ -718,7 +732,10 @@ function forget(path) {
 }
 
 async function retryFailed() {
-  for (const path of [...failed]) await savePath(path);
+  for (const path of [...failed]) {
+    // Another download may have saved it by now.
+    if (failed.has(path)) await savePath(path);
+  }
 }
 
 // ─── Scripts, styles and fonts ──────────────────────────────────────────────

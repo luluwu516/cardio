@@ -13,8 +13,8 @@
 //   - page data for a tapped link (RSC)    → the same, but it is never saved. When it
 //     fails, Next loads the page's HTML instead, which gets the saved copy. So
 //     links and direct visits always show the same one.
-//   - "/"                                  → network, or a redirect to /collection.
-//     Installed apps launch at "/", and a redirect is never cached.
+//   - "/"                                  → a redirect to /collection when that has a
+//     saved copy, or else network. Installed apps launch at "/".
 //   - the end of a Google sign-in           → network, then the saved pages are deleted
 //   - /api, other /auth, non-GET, cross-origin → not handled
 //   - everything else same-origin (icons)  → cache-first
@@ -214,9 +214,6 @@ function within(promise, ms) {
 // ─── Weak signal ────────────────────────────────────────────────────────────
 
 let slowUntil = 0;
-// The deadline set by "/", so launching doesn't wait once for it and once more
-// for /collection.
-let launchDeadline = 0;
 // Next opens a page in full when its data request fails, even if the user has tapped
 // another link since. That includes requests WebKit cancels because another page is
 // opening. The older link would win, so openPage sends it on to the newer one.
@@ -255,17 +252,15 @@ async function signIn(req) {
   }
 }
 
+// The server only redirects "/" to /collection, or to /login when signed out, which
+// /collection does too. So asking it first would cost a round trip for nothing.
+// Without a copy, the user may be signed out, and the server's answer saves a step.
 async function launch(event) {
-  const cache = await caches.open(CACHE);
-  const hasCopy = !!(await savedPage(cache, HOME));
-  if (hasCopy && isSlow()) return Response.redirect(HOME);
-  launchDeadline = Date.now() + LIMIT;
-  try {
-    const answer = fetch(event.request);
-    const res = await (hasCopy ? within(answer, LIMIT) : answer);
-    if (res.status !== 503) return res;
-  } catch {
-    if (hasCopy) markSlow();
+  if (!(await savedPage(await caches.open(CACHE), HOME))) {
+    try {
+      const res = await fetch(event.request);
+      if (res.status !== 503) return res;
+    } catch {}
   }
   return Response.redirect(HOME);
 }
@@ -294,14 +289,10 @@ async function openPage(event, path) {
     return load.response.catch(offlineResponse);
   }
 
-  const wait =
-    path === HOME && launchDeadline > Date.now()
-      ? launchDeadline - Date.now()
-      : LIMIT;
   try {
     // Until the whole page is here, scripts included: the first bytes are only
     // the loading screen, and once they are sent there is no way back.
-    const res = await within(load.ready, wait);
+    const res = await within(load.ready, LIMIT);
     if (res.status !== 503) {
       event.waitUntil(load.stored.then(retryFailed));
       return res;

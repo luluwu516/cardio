@@ -223,25 +223,20 @@ describe("weak signal", () => {
     expect(await sw.saved("/decks")).toContain(delay);
   });
 
-  it("waits only once when launching", async () => {
+  it("launches without asking the server for the redirect when there is a copy", async () => {
     await sw.save("/collection", page("old"));
     sw.net.answer = () => never;
-    const launch = sw.open("/");
-    await vi.advanceTimersByTimeAsync(4100);
-    expect((await launch).headers.get("Location")).toBe(`${ORIGIN}/collection`);
-    expect(await opensWithin(50, sw.open("/collection"))).toContain("old");
+    const launch = await sw.open("/");
+    expect(launch.headers.get("Location")).toBe(`${ORIGIN}/collection`);
+    expect(sw.requests).toEqual([]);
+    expect(await opensWithin(3600, sw.open("/collection"))).toContain("old");
   });
 
-  it("splits one wait between a slow launch and a slow page", async () => {
-    await sw.save("/collection", page("old"));
-    sw.net.answer = (path) =>
-      path === "/"
-        ? new Promise((r) => setTimeout(r, 3000, new Response("")))
-        : never;
-    const launch = sw.open("/");
-    await vi.advanceTimersByTimeAsync(3000);
-    await launch;
-    expect(await opensWithin(1100, sw.open("/collection"))).toContain("old");
+  it("asks the server when launching without a copy, but opens the page if that fails", async () => {
+    sw.net.answer = () => new Response(null, { status: 307, headers: { Location: "/login" } });
+    expect((await sw.open("/")).headers.get("Location")).toBe("/login");
+    sw.net.answer = () => html("down", 503);
+    expect((await sw.open("/")).headers.get("Location")).toBe(`${ORIGIN}/collection`);
   });
 
   it("makes a tapped link fall back to the saved page without a second wait", async () => {

@@ -47,6 +47,27 @@ export function downloadLatest(path: string): Promise<boolean> {
   });
 }
 
+/** Asks the worker whether a newer copy of the page is stored, and whether it differs
+ *  from the saved copy on the screen (`madeAt` and `version` in its tag). Waits for a
+ *  download that is running. Null when that can't be told. Never resolves when an
+ *  older worker doesn't know the question, or when iOS stops the worker. */
+export function compareSavedCopy(
+  path: string,
+  madeAt: string,
+  version: string,
+): Promise<"same" | "changed" | null> {
+  return new Promise((resolve) => {
+    const worker = navigator.serviceWorker?.controller;
+    if (!worker) return resolve(null);
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = (e) => {
+      port1.close();
+      resolve(e.data);
+    };
+    worker.postMessage({ type: "compare", path, madeAt, version }, [port2]);
+  });
+}
+
 /** The page is on the screen, so it must have a saved copy. */
 export function pageVisited(path: string) {
   send({ type: "visited", path });

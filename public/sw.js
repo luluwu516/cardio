@@ -13,8 +13,8 @@
 //   - page data for a tapped link (RSC)    → the same, but it is never saved. When it
 //     fails, Next loads the page's HTML instead, which gets the saved copy. So
 //     links and direct visits always show the same one.
-//   - "/"                                  → network, or a redirect to /collection.
-//     Installed apps launch at "/", and a redirect is never cached.
+//   - "/"                                  → a redirect to /collection when that has a
+//     saved copy, or else network. Installed apps launch at "/".
 //   - the end of a Google sign-in           → network, then the saved pages are deleted
 //   - /api, other /auth, non-GET, cross-origin → not handled
 //   - everything else same-origin (icons)  → cache-first
@@ -182,6 +182,9 @@ function handleMessage(data, port) {
         if (ok) patient.add(data.path);
         port?.postMessage(ok);
       });
+    // A saved copy is on the screen. Is a newer one stored, and does it differ?
+    case "compare":
+      return compare(data).then((answer) => port?.postMessage(answer));
   }
 }
 
@@ -211,9 +214,6 @@ function within(promise, ms) {
 // ─── Weak signal ────────────────────────────────────────────────────────────
 
 let slowUntil = 0;
-// The deadline set by "/", so launching doesn't wait once for it and once more
-// for /collection.
-let launchDeadline = 0;
 // Next opens a page in full when its data request fails, even if the user has tapped
 // another link since. That includes requests WebKit cancels because another page is
 // opening. The older link would win, so openPage sends it on to the newer one.
@@ -252,17 +252,15 @@ async function signIn(req) {
   }
 }
 
+// The server only redirects "/" to /collection, or to /login when signed out, which
+// /collection does too. So asking it first would cost a round trip for nothing.
+// Without a copy, the user may be signed out, and the server's answer saves a step.
 async function launch(event) {
-  const cache = await caches.open(CACHE);
-  const hasCopy = !!(await savedPage(cache, HOME));
-  if (hasCopy && isSlow()) return Response.redirect(HOME);
-  launchDeadline = Date.now() + LIMIT;
-  try {
-    const answer = fetch(event.request);
-    const res = await (hasCopy ? within(answer, LIMIT) : answer);
-    if (res.status !== 503) return res;
-  } catch {
-    if (hasCopy) markSlow();
+  if (!(await savedPage(await caches.open(CACHE), HOME))) {
+    try {
+      const res = await fetch(event.request);
+      if (res.status !== 503) return res;
+    } catch {}
   }
   return Response.redirect(HOME);
 }
@@ -283,21 +281,18 @@ async function openPage(event, path) {
     return showCopy(copy);
   }
 
-  const load = startLoad(cache, path, () => fetch(req));
+  const { search } = new URL(req.url);
+  const load = startLoad(cache, path, () => fetch(req), search);
   if (!copy) {
     // Nothing to fall back on, so stream the page and wait as long as it takes.
     event.waitUntil(jobs.has(path) ? load.stored : startJob(path, () => load.stored));
     return load.response.catch(offlineResponse);
   }
 
-  const wait =
-    path === HOME && launchDeadline > Date.now()
-      ? launchDeadline - Date.now()
-      : LIMIT;
   try {
     // Until the whole page is here, scripts included: the first bytes are only
     // the loading screen, and once they are sent there is no way back.
-    const res = await within(load.ready, wait);
+    const res = await within(load.ready, LIMIT);
     if (res.status !== 503) {
       event.waitUntil(load.stored.then(retryFailed));
       return res;
@@ -388,16 +383,67 @@ async function oldPageData(req) {
 }
 
 // Tells the page that it is a saved copy, and which one: SavedCopyNotice compares
-// this with the time its own content was made.
+// `content` with the time its own content was made, and sends `data-version` back
+// in "compare". Pages saved by earlier versions read `content` only.
 async function showCopy(res) {
-  const html = await res.text();
-  const madeAt = html.match(/data-rendered-at="(\d+)"/)?.[1];
+  const { html, madeAt, version } = await readCopy(res);
   const mark = madeAt
-    ? `<meta name="cardio-saved-copy" content="${madeAt}">`
+    ? `<meta name="cardio-saved-copy" content="${madeAt}" data-version="${version}">`
     : "";
   return completePage(
     html.replace("<head>", () => `<head>${mark}<script>(${keepPage})()</script>`),
   );
+}
+
+const HASH_LENGTH = 64;
+
+// `version` is a hash of the page without the time it was made, so it is the same as
+// long as nothing else changed. The query string follows it: it changes the page too,
+// so copies opened with different ones can't be compared.
+async function readCopy(res) {
+  const html = await res.text();
+  const madeAt = html.match(/data-rendered-at="(\d+)"/)?.[1];
+  if (!madeAt) return { html };
+  const text = new TextEncoder().encode(unordered(html).replaceAll(madeAt, ""));
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", text));
+  const hex = [...hash].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const search = encodeURIComponent(res.headers.get(SEARCH_HEADER) ?? "");
+  return { html, madeAt, version: hex + search };
+}
+
+// The parts of a page in a fixed order. Next streams the page and, in scripts, the
+// data it was made from. How these are cut and mixed depends on how fast the database
+// answered, so the same page doesn't always have the same HTML. Nothing is left out: if
+// Next changes this format, the same page can look changed, but never the other way.
+function unordered(html) {
+  let data = "";
+  const rest = html.replace(
+    /<script>self\.__next_f\.push\(\[1,"([^]*?)"\]\)<\/script>/g,
+    (_, part) => {
+      data += part;
+      return "";
+    },
+  );
+  const parts = rest
+    .replace(/<script|<div hidden/g, "\n$&")
+    .replaceAll("</script>", "</script>\n")
+    .split("\n");
+  return [...parts, ...data.split("\\n")].sort().join("\n");
+}
+
+// Compares the copy on the screen with the stored one, after any download that is
+// running: "same", "changed", or null when that can't be told. Worked out from the
+// cache every time, because iOS stops this worker whenever it likes.
+async function compare({ path, madeAt, version }) {
+  await jobs.get(path)?.done;
+  const copy = await savedPage(await caches.open(CACHE), path);
+  const stored = copy && (await readCopy(copy));
+  // The time is the same when the download failed: this is still the same copy.
+  if (!stored?.madeAt || stored.madeAt === madeAt) return null;
+  if (stored.version === version) return "same";
+  const sameSearch =
+    stored.version.slice(HASH_LENGTH) === version.slice(HASH_LENGTH);
+  return sameSearch ? "changed" : null;
 }
 
 // Runs in the page, not here. When a page can't get its own data again, Next loads
@@ -441,7 +487,7 @@ const newest = new Map();
 // Starts loading a page. `response` is the answer itself, `ready` the same once
 // every byte and script is here, and `stored` whether the saved copy now matches
 // the server.
-function startLoad(cache, path, request) {
+function startLoad(cache, path, request, search = "") {
   const id = ++lastLoad;
   const startedAt = Date.now();
   const response = request();
@@ -465,7 +511,7 @@ function startLoad(cache, path, request) {
       if (res.status === 404 || (html && NOT_FOUND.test(html))) {
         return removeCopies(cache, path, id);
       }
-      return html ? store(cache, path, id, html) : false;
+      return html ? store(cache, path, id, html, search) : false;
     })
     .finally(() => inUse.delete(id));
   // Callers may ignore some of these, and a failure is not an error here.
@@ -504,7 +550,10 @@ function inTurn(write) {
   return done;
 }
 
-async function store(cache, path, id, html) {
+// The query string a page was opened with. Copies are stored without it.
+const SEARCH_HEADER = "X-Cardio-Search";
+
+async function store(cache, path, id, html, search) {
   // The ending is missing when the server or the connection stopped halfway.
   if (html.includes(DO_NOT_CACHE) || !html.trimEnd().endsWith("</html>")) {
     return false;
@@ -517,6 +566,7 @@ async function store(cache, path, id, html) {
         headers: {
           "Content-Type": "text/html; charset=utf-8",
           Date: new Date().toUTCString(),
+          [SEARCH_HEADER]: search,
         },
       }),
     );

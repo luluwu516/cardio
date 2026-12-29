@@ -542,16 +542,19 @@ describe("a saved copy that is on the screen", () => {
       /content="(\d+)" data-version="([^"]+)"/,
     )!;
     const answers = vi.fn();
-    const ask = () =>
+    const ask = (retry = false) =>
       sw.tell(
-        { type: "compare", path: path.split("?")[0], madeAt: tag[1], version: tag[2] },
+        { type: "compare", path: path.split("?")[0], madeAt: tag[1], version: tag[2], retry },
         { postMessage: answers },
       );
     return { slow, ask, answers };
   }
 
   // Hashing really runs in the background, which fake timers don't wait for.
-  beforeEach(() => void vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] }));
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    sw = startWorker(); // with the clock that these timers move
+  });
 
   it.each([
     ["same", "old"],
@@ -628,6 +631,72 @@ describe("a saved copy that is on the screen", () => {
     ask();
     await sw.idle();
     expect(answers.mock.calls).toEqual([[null]]);
+  });
+
+  describe("after the signal is back", () => {
+    /** A copy that was opened offline: its download failed. */
+    async function openOffline() {
+      await sw.save("/decks", made(1000000000001, "other page"));
+      const { slow, ask, answers } = await showCopy();
+      slow.fail();
+      await sw.idle();
+      sw.requests.length = 0;
+      return { ask, answers };
+    }
+
+    it.each([
+      ["same", "old"],
+      ["changed", "new"],
+    ])("is downloaded once, alone, and reported as %s", async (answer, text) => {
+      const { ask, answers } = await openOffline();
+      sw.net.answer = () => html(made(1000000000002, text));
+      sw.tell({ type: "online" });
+      ask(true);
+      await sw.idle();
+      expect(answers.mock.calls).toEqual([[answer]]);
+      ask(true); // a newer copy is stored, so there is nothing to download
+      await sw.idle();
+      expect(answers.mock.calls).toEqual([[answer], [answer]]);
+      expect(sw.requests).toEqual(["/collection"]);
+    });
+
+    it("stays as it is when the download fails again, without more tries", async () => {
+      const { ask, answers } = await openOffline();
+      sw.net.answer = () => Promise.reject(new TypeError("offline"));
+      ask(true);
+      await sw.idle();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(answers.mock.calls).toEqual([[null]]);
+      expect(sw.requests).toEqual(["/collection"]);
+      // The next time, only one of the two ways to retry downloads it.
+      sw.net.answer = () => html(made(1000000000002, "old"));
+      sw.tell({ type: "online" });
+      ask(true);
+      await sw.idle();
+      expect(answers.mock.calls).toEqual([[null], ["same"]]);
+      expect(sw.count("/collection")).toBe(2);
+    });
+
+    it("isn't downloaded just because the page asks", async () => {
+      const { ask, answers } = await openOffline();
+      ask();
+      await sw.idle();
+      expect(answers.mock.calls).toEqual([[null]]);
+      expect(sw.requests).toEqual([]);
+    });
+
+    it("waits for a download that is running, but replaces one that went silent", async () => {
+      const { ask, answers } = await showCopy(); // silent for 4.1 seconds
+      sw.net.answer = () => html(made(1000000000002, "old"));
+      ask(true);
+      await settle();
+      expect(sw.count("/collection")).toBe(1);
+      await vi.advanceTimersByTimeAsync(2000);
+      ask(true);
+      await sw.idle();
+      expect(sw.count("/collection")).toBe(2);
+      expect(answers.mock.calls).toEqual([["same"], ["same"]]);
+    });
   });
 
   it("can't be compared when the user has signed out", async () => {

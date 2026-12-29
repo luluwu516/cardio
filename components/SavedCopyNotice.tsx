@@ -74,6 +74,11 @@ function Notice({ renderedAt }: { renderedAt: number }) {
   );
 }
 
+// When to try the download again after the signal may be back. Phones can say
+// "online" before requests work, so not at once, and a second time if the first
+// failed. Then not until the next time: the user can still press Reload.
+const RETRY_DELAYS_MS = [1000, 5000];
+
 // How the newest stored copy compares with the one on the screen, or null as long as
 // that isn't known. Asked again whenever the notice comes back and never remembered:
 // the user may have saved a change on another page since.
@@ -83,22 +88,49 @@ function useNewerCopy() {
 
   useEffect(() => {
     let lastAsked = 0;
-    async function ask() {
+    let isKnown = false;
+    let timer: number | undefined;
+    async function ask(retry = false) {
       if (!savedCopy || !savedVersion) return;
       const asked = ++lastAsked;
-      const answer = await compareSavedCopy(path, savedCopy, savedVersion);
-      if (asked === lastAsked) setNewer(answer);
+      const answer = await compareSavedCopy(path, savedCopy, savedVersion, retry);
+      if (asked !== lastAsked) return;
+      isKnown = answer !== null;
+      setNewer(answer);
     }
+    function retryAfter([delay, ...later]: number[]) {
+      window.clearTimeout(timer);
+      if (delay === undefined) return;
+      const own = window.setTimeout(async () => {
+        if (isKnown || !navigator.onLine) return;
+        await ask(true);
+        if (!isKnown && timer === own) retryAfter(later);
+      }, delay);
+      timer = own;
+    }
+    const onOnline = () => retryAfter(RETRY_DELAYS_MS);
+    // A phone can miss "online" while the app is in the background, and stops
+    // downloads there.
+    const onVisible = () => {
+      if (document.visibilityState === "visible") retryAfter(RETRY_DELAYS_MS);
+    };
     // Back can bring the whole document back as the user left it, state included.
     function onPageShow(e: PageTransitionEvent) {
       if (!e.persisted) return;
+      isKnown = false;
       setNewer(null);
       void ask();
     }
     void ask();
     window.addEventListener("pageshow", onPageShow);
+    window.addEventListener("online", onOnline);
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       lastAsked = -1;
+      window.clearTimeout(timer);
+      timer = undefined;
+      window.removeEventListener("online", onOnline);
+      document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("pageshow", onPageShow);
     };
   }, [path]);
